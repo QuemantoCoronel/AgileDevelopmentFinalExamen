@@ -1,0 +1,58 @@
+{
+  "managerName": "Carlos Mendoza",
+  "ownerName": "TechSolutions Perú S.A.C.",
+  "ownerDocument": "20601827361",
+  "ownerAliases": [
+    "Carlos Mendoza"
+  ],
+  "locations": [
+    {
+      "id": "loc-1",
+      "name": "Sede Principal",
+      "address": "Oficina Central",
+      "supplies": []
+    }
+  ],
+  "paymentMethods": [
+    {
+      "id": "pm-card-1",
+      "kind": "card",
+      "brand": "Visa",
+      "cardType": "Débito",
+      "label": "Visa Empresarial BCP",
+      "identifier": "**** **** **** 4532",
+      "expiry": "08/29",
+      "holder": "Carlos Mendoza",
+      "balance": 25000,
+      "active": true
+    },
+    {
+      "id": "pm-card-2",
+      "kind": "card",
+      "brand": "Mastercard",
+      "cardType": "Crédito",
+      "label": "Mastercard Corporativa BBVA",
+      "identifier": "**** **** **** 8821",
+      "expiry": "11/28",
+      "holder": "Carlos Mendoza",
+      "balance": 18000,
+      "active": true
+    }
+  ],
+  "emailSettings": {
+    "provider": "auto",
+    "defaultRecipient": "gerenteagile@hotmail.com",
+    "fromEmail": "reportes@paycontrol.local",
+    "smtpHost": "",
+    "smtpPort": 465,
+    "smtpUser": "",
+    "smtpPass": "",
+    "resendApiKey": ""
+  },
+  "mpSettings": {
+    "env": "sandbox",
+    "currency": "PEN",
+    "publicBaseUrl": "",
+    "defaultPayerEmail": "test_user@testuser.com"
+  }
+}

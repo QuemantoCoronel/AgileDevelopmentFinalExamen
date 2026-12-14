@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Sistema de control de pagos y cuentas por pagar en formato Post-it. Roles protegidos para Asistente y Gerente con semáforo inteligente de vencimientos.">
+  <title>PayControl - Cuentas por Pagar</title>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" type="image/jpeg" href="assets/logo.jpg">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#3b82f6">
+</head>
+<body>
+
+  <!-- ==========================================================================
+       PANTALLA DE LOGIN OBLIGATORIA (AUTENTICACIÓN GERENTE Y ASISTENTE)
+       ========================================================================== -->
+  <div class="login-overlay" id="loginOverlay">
+    <div class="login-card">
+      <img src="assets/logo.jpg" alt="PayControl Logo" class="login-logo">
+      <h2 class="login-title">Pay<span style="color: #3b82f6;">Control</span> Enterprise</h2>
+      <p class="login-subtitle">Gestión de Cuentas por Pagar &bull; Acceso Autorizado</p>
+
+      <div class="login-error-alert" id="loginErrorAlert">
+        Credenciales incorrectas. Verifique su correo o contraseña.
+      </div>
+
+      <form class="login-form" id="loginForm" onsubmit="handleLoginSubmit(event)">
+        <div class="form-group">
+          <label class="form-label" for="loginEmail">Correo Electrónico<span class="req">*</span></label>
+          <input type="email" id="loginEmail" class="form-input" placeholder="ejemplo@hotmail.com" required autocomplete="username">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="loginPassword">Contraseña<span class="req">*</span></label>
+          <input type="password" id="loginPassword" class="form-input" placeholder="••••••••" required autocomplete="current-password">
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 11px; margin-top: 8px;">
+          Iniciar Sesión
+        </button>
+      </form>
+
+      <!-- Quick Demo Access Buttons -->
+      <div class="login-demo-helper">
+        <div class="login-demo-helper-title">Accesos Rápidos de Demostración:</div>
+        
+        <button type="button" class="demo-account-btn" onclick="fillAndLogin('gerenteagile@hotmail.com', 'contraseña123')">
+          <div>
+            <strong style="display: block;">Rol Gerente General</strong>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">gerenteagile@hotmail.com</span>
+          </div>
+          <span class="badge-pill indigo">Ingresar &rarr;</span>
+        </button>
+
+        <button type="button" class="demo-account-btn" onclick="fillAndLogin('asistenteagile@hotmail.com', 'contraseña123')">
+          <div>
+            <strong style="display: block;">Rol Asistente Contable</strong>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">asistenteagile@hotmail.com</span>
+          </div>
+          <span class="badge-pill green">Ingresar &rarr;</span>
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MAIN APP CONTAINER (SOLO VISIBLE TRAS AUTENTICARSE)
+       ========================================================================== -->
+  <div class="app-container" id="appContainer" style="display: none;">
+    
+    <!-- TOP HEADER -->
+    <header class="header-bar" id="appHeader">
+      <div class="brand-section">
+        <img src="assets/logo.jpg" alt="PayControl Logo" class="brand-logo-img">
+        <div class="brand-info">
+          <h1>Pay<span class="highlight">Control</span> Enterprise</h1>
+          <div class="company-tag">
+            <span class="dot"></span>
+            <span>Cuentas por Pagar</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- User Profile & Quick Actions -->
+      <div class="user-profile-widget">
+        
+        <div class="user-badge-box">
+          <div style="display: flex; align-items: center; gap: 6px; justify-content: flex-end;">
+            <span class="user-name" id="currentUserName">Carlos Mendoza</span>
+            <button type="button" id="btnEditManagerName" onclick="openEditManagerNameModal()" title="Cambiar mi nombre de Gerente (para aceptar recibos a ese nombre)" style="display: none; background: rgba(59, 130, 246, 0.12); color: #2563eb; border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 6px; padding: 2px 6px; font-size: 0.7rem; font-weight: 700; cursor: pointer; line-height: 1.2;">
+              ✏️ Editar
+            </button>
+          </div>
+          <span class="user-role" id="currentUserTitle">Gerente General</span>
+        </div>
+
+        <!-- Live System Date Indicator -->
+        <div class="system-date-pill" id="liveDateDisplay" title="Fecha del sistema en tiempo real">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span id="liveDateText">Cargando fecha...</span>
+        </div>
+
+        <!-- Device Notification Button (Notificaciones en Dispositivo sin entrar al sistema ni email) -->
+        <button type="button" class="btn btn-secondary btn-sm" id="btnDeviceNotify" onclick="handleDeviceNotifyClick()" title="Activar o probar notificaciones en el dispositivo para deudas que vencen hoy" style="display: inline-flex; align-items: center; gap: 6px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span id="deviceNotifyLabel">Alertas Dispositivo</span>
+        </button>
+
+        <!-- Theme Toggle -->
+        <button class="icon-btn" id="btnToggleTheme" onclick="toggleTheme()" title="Cambiar Tema (Claro / Oscuro)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        </button>
+
+        <!-- Logout Button -->
+        <button type="button" class="btn-logout" onclick="handleLogout()" title="Cerrar Sesión Segura">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Salir
+        </button>
+
+      </div>
+    </header>
+
+
+    <!-- NAVIGATION & CONTROL TOOLBAR -->
+    <div class="controls-toolbar">
+      <!-- Month Navigator -->
+      <div class="month-navigator">
+        <button type="button" class="nav-arrow-btn" id="btnPrevMonth" onclick="navigateMonth(-1)" title="Mes Anterior">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        
+        <div class="current-month-display">
+          <span class="month-label" id="currentMonthDisplay">Mes Actual</span>
+          <span class="month-sub" id="currentMonthSub">Periodo Actual</span>
+        </div>
+
+        <button type="button" class="nav-arrow-btn" id="btnNextMonth" onclick="navigateMonth(1)" title="Mes Siguiente">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+
+        <select class="month-quick-picker" id="monthPickerSelect" onchange="onMonthPickerChange(this.value)">
+          <!-- Populated dynamically around current real-time month -->
+        </select>
+      </div>
+
+      <!-- View Switcher (Post-its vs Tabla) -->
+      <div class="view-mode-toggle">
+        <button type="button" class="view-btn active" id="btnViewPostits" onclick="setViewMode('postits')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          Vista Post-its
+        </button>
+        <button type="button" class="view-btn" id="btnViewTable" onclick="setViewMode('table')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          Vista Tabla
+        </button>
+      </div>
+
+      <!-- Action Buttons Based on Role -->
+      <div class="toolbar-actions" id="toolbarActions">
+        <!-- Injected via JavaScript based on active role -->
+      </div>
+    </div>
+
+    <!-- SUMMARY METRIC CARDS -->
+    <section class="summary-grid" id="summaryStats">
+      
+      <!-- Total Pagado en el Mes -->
+      <div class="summary-card paid">
+        <div class="card-top">
+          <span class="card-title">Total Pagado en el Mes</span>
+          <div class="card-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+        </div>
+        <div class="card-value" id="kpiTotalPaid">S/ 0.00</div>
+        <div class="card-subtext">
+          <span class="badge-pill green" id="kpiPaidPercent">0% liquidado</span>
+          <span id="kpiPaidCount">0 de 0 pagos</span>
+        </div>
+      </div>
+
+      <!-- Total Pendiente por Pagar -->
+      <div class="summary-card pending">
+        <div class="card-top">
+          <span class="card-title">Total Pendiente por Pagar</span>
+          <div class="card-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+        </div>
+        <div class="card-value" id="kpiTotalPending">S/ 0.00</div>
+        <div class="card-subtext">
+          <span class="badge-pill amber" id="kpiPendingCount">0 pendientes</span>
+          <span>Obligaciones por liquidar</span>
+        </div>
+      </div>
+
+      <!-- Deudas Críticas (Semáforo Rojo) -->
+      <div class="summary-card urgent">
+        <div class="card-top">
+          <span class="card-title">Atención Urgente (Rojo)</span>
+          <div class="card-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+        </div>
+        <div class="card-value" id="kpiUrgentCount">0</div>
+        <div class="card-subtext">
+          <span class="badge-pill red">Vence mañana o vencido</span>
+          <span id="kpiSoonCount">+0 próximos</span>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ==========================================================================
+         PANEL ANALÍTICO DEL ADMINISTRADOR: GRÁFICO ANUAL (12 MESES) + NIVEL 2 DRILL-DOWN
+         ========================================================================== -->
+    <section class="admin-analytics-section" id="adminAnalyticsSection" style="display: none;">
+      <div class="analytics-card">
+        <!-- NIVEL 1: Gráfico Dinámico de los Últimos 12 Meses -->
+        <div id="analyticsLevel1">
+          <div class="analytics-header">
+            <div>
+              <h2 class="analytics-title">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                Gráfico Dinámico de Deudas — Últimos 12 Meses
+              </h2>
+              <p class="analytics-subtitle">Haz clic en cualquier barra mensual para abrir el detalle completo de ese mes (Segundo Nivel de Navegación).</p>
+            </div>
+            <div class="analytics-totals-strip">
+              <div class="analytics-mini-pill">
+                <span>Total 12 Meses</span>
+                <strong id="yrTotalAmount">S/ 0.00</strong>
+              </div>
+              <div class="analytics-mini-pill paid">
+                <span>Pagado</span>
+                <strong id="yrPaidAmount">S/ 0.00</strong>
+              </div>
+              <div class="analytics-mini-pill pending">
+                <span>Pendiente</span>
+                <strong id="yrPendingAmount">S/ 0.00</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="yearly-chart-legend">
+            <span><i class="ych-dot paid"></i> Pagado</span>
+            <span><i class="ych-dot pending"></i> Pendiente</span>
+            <span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted);">👆 Clic en un mes para navegar al detalle</span>
+          </div>
+
+          <div class="yearly-chart-container" id="yearlyChartContainer">
+            <!-- Populated dynamically via JS -->
+          </div>
+        </div>
+
+        <!-- NIVEL 2: Drill-Down Detalle de Deudas del Mes Seleccionado -->
+        <div id="analyticsLevel2" style="display: none;">
+          <div class="analytics-header" style="margin-bottom: 14px;">
+            <div>
+              <div class="analytics-breadcrumb">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeAnalyticsDrillDown()">
+                  &larr; Volver al Gráfico Anual (12 Meses)
+                </button>
+                <span style="color: var(--text-muted); font-size: 0.82rem;">Resumen 12 Meses &rsaquo; <strong id="drillMonthTitle" style="color: var(--text-heading);">-</strong></span>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnDrillOpenReport" onclick="openMonthlyReportModal(state.drillMonth)">
+                📄 Reporte PDF / Enviar al Correo
+              </button>
+            </div>
+          </div>
+
+          <div class="analytics-totals-strip" style="margin-bottom: 14px;">
+            <div class="analytics-mini-pill">
+              <span>Total del Mes</span>
+              <strong id="drillTotalAmount">S/ 0.00</strong>
+            </div>
+            <div class="analytics-mini-pill paid">
+              <span>Pagado</span>
+              <strong id="drillPaidAmount">S/ 0.00</strong>
+            </div>
+            <div class="analytics-mini-pill pending">
+              <span>Pendiente</span>
+              <strong id="drillPendingAmount">S/ 0.00</strong>
+            </div>
+          </div>
+
+          <div class="table-wrapper" style="display: block; max-height: 360px; overflow-y: auto;">
+            <table class="debts-table">
+              <thead>
+                <tr>
+                  <th>Vencimiento</th>
+                  <th>Recibo</th>
+                  <th>Proveedor</th>
+                  <th>Local / Categoría</th>
+                  <th style="text-align: right;">Importe</th>
+                  <th style="text-align: center;">Estado</th>
+                  <th style="text-align: center;">Método / Comprobante</th>
+                </tr>
+              </thead>
+              <tbody id="analyticsMonthDetailBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- COLOR CODING LEGEND & FILTER BAR -->
+    <div class="legend-container">
+      <div class="legend-items">
+        <span style="font-weight: 800; color: var(--text-muted); font-size: 0.76rem; text-transform: uppercase;">
+          Deudas Activas (Solo No Pagadas):
+        </span>
+        <div class="legend-item" title="Vence hoy, mañana o ya venció (incluye deudas impagas de meses anteriores)">
+          <span class="legend-dot red"></span>
+          <span><strong>Rojo:</strong> Vence hoy / vencido</span>
+        </div>
+        <div class="legend-item" title="Próximos a vencer (2 a 14 días)">
+          <span class="legend-dot orange"></span>
+          <span><strong>Naranja:</strong> Próximos (2 a 14 días)</span>
+        </div>
+        <div class="legend-item" title="Faltan 15 días o más para el vencimiento">
+          <span class="legend-dot white"></span>
+          <span><strong>Blanco:</strong> Con tiempo (15+ días)</span>
+        </div>
+        <div class="legend-item" title="Las deudas ya pagadas se consultan exclusivamente en el Reporte Mensual PDF">
+          <span class="legend-dot paid"></span>
+          <span><strong>Pagadas:</strong> Ver en Reporte Mensual PDF</span>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <input type="text" id="searchInput" class="search-input" placeholder="Buscar proveedor, recibo o local..." maxlength="60" oninput="onFilterChange()">
+        <select id="statusFilter" class="filter-select" onchange="onFilterChange()">
+          <option value="all">Activas: Mes Actual + Atrasadas No Pagadas</option>
+          <option value="today">Vencen HOY (Notificación)</option>
+          <option value="carried">Arrastradas de Meses Anteriores</option>
+          <option value="review">En Revisión por Administrador</option>
+          <option value="expired">Solo Vencidas (Atrasadas)</option>
+          <option value="urgent">Solo Urgentes (Rojo)</option>
+          <option value="manager">Asumidas por Administrador</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- ==========================================================================
+         1. VISTA POST-IT GRID (PREDETERMINADA Y AGRADABLE)
+         ========================================================================== -->
+    <div class="postit-grid" id="postitGrid">
+      <!-- Populated dynamically via JS -->
+    </div>
+
+    <!-- ==========================================================================
+         2. VISTA TABLA (ALTERNATIVA)
+         ========================================================================== -->
+    <div class="table-wrapper" id="tableWrapper" style="display: none;">
+      <table class="debts-table" id="debtsTable">
+        <thead>
+          <tr>
+            <th style="width: 130px;">Vencimiento</th>
+            <th>Proveedor / Destinatario</th>
+            <th>Concepto / Detalle</th>
+            <th style="width: 100px;">Prioridad</th>
+            <th style="width: 130px; text-align: right;">Importe</th>
+            <th style="width: 140px; text-align: center;">Recibos Recibidos</th>
+            <th style="width: 140px; text-align: center;">Estado</th>
+            <th style="width: 160px; text-align: center;">Comprobante de Pago</th>
+            <th style="width: 140px; text-align: center;" id="thAcciones">Acciones</th>
+          </tr>
+        </thead>
+        <tbody id="debtsTableBody">
+          <!-- Populated dynamically via JS -->
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Empty state if no records -->
+    <div class="empty-state" id="emptyState" style="display: none;">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      <p id="emptyStateTitle" style="font-size: 1.05rem; font-weight: 700; color: var(--text-heading);">No hay deudas registradas para este periodo</p>
+      <p id="emptyStateSubtitle" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">Usa el botón "+ Nueva Tarea de Pago" o navega a otro mes.</p>
+      <div id="emptyStateAction" style="margin-top: 14px; display: none;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="clearAllFilters()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          Limpiar filtros y ver todas las tareas
+        </button>
+      </div>
+    </div>
+
+  </div> <!-- End .app-container -->
+
+
+  <!-- ==========================================================================
+       MODAL 1: REGISTRAR NUEVA TAREA DE PAGO (ROL ASISTENTE)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalNewDebt">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Crear Tarea de Pago de Deuda
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalNewDebt')">&times;</button>
+      </div>
+      <form id="formNewDebt" onsubmit="handleCreateDebt(event)">
+        <div class="modal-body">
+
+          <!-- Restored draft notification (D03) -->
+          <div id="draftRestoredAlert" style="display: none; background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 14px; font-size: 0.82rem; color: var(--text-heading); justify-content: space-between; align-items: center;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <span><strong>Borrador recuperado:</strong> Se restauraron los datos que estabas completando.</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.74rem;" onclick="discardNewDebtDraft()">Descartar borrador</button>
+          </div>
+          
+          <!-- PASO 1: SUBIR FACTURA / BOLETA / RECIBO PRIMERO + VISUALIZADOR RÁPIDO -->
+          <div style="background: rgba(59, 130, 246, 0.06); border: 1.5px solid rgba(59, 130, 246, 0.28); border-radius: var(--radius-md); padding: 14px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <label class="form-label" style="margin-bottom: 0; font-size: 0.86rem; color: var(--text-heading);">
+                <strong>Paso 1:</strong> Sube tu Factura, Boleta o Recibo (PDF o Imagen)<span class="req">*</span>
+              </label>
+              <span style="color: #2563eb; font-weight: 700; font-size: 0.72rem;">✨ Lectura automática + Vista previa rápida</span>
+            </div>
+            <div class="upload-dropzone required-missing" id="dropzoneReceipt" onclick="document.getElementById('fileReceipt').click()" style="padding: 16px 14px;">
+              <input type="file" id="fileReceipt" accept="image/*,.pdf" style="display: none;" onchange="handleFileReceiptSelect(this)" required>
+              <div class="upload-icon" style="margin-bottom: 6px;">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+              </div>
+              <p style="font-size: 0.86rem; font-weight: 700; color: var(--text-heading);" id="receiptDropzoneLabel">
+                Haz clic o arrastra aquí la factura, boleta o recibo
+              </p>
+              <p style="font-size: 0.74rem; color: var(--text-muted); margin-top: 3px;">
+                Al subirlo verás la <strong>vista previa al instante</strong> y los campos de abajo se rellenarán automáticamente para que solo los revises.
+              </p>
+            </div>
+            <span class="field-error" id="errReceiptRequired" style="display: none; margin-top: 6px; font-weight: 600; color: #ef4444; font-size: 0.78rem;">
+              ⚠️ Debes adjuntar la factura, boleta o recibo para poder registrar la obligación.
+            </span>
+            <div id="receiptPreviewContainer"></div>
+            <!-- Live Security & Ownership Audit Panel -->
+            <div id="receiptAuditBox" style="display: none; margin-top: 10px;"></div>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+            <strong style="font-size: 0.84rem; color: var(--text-heading);">Paso 2: Revisa o ajusta los datos de la deuda</strong>
+            <div style="flex: 1; height: 1px; background: var(--border-subtle);"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpProvider">Nombre de Proveedor / A quién se le paga<span class="req">*</span></label>
+              <input type="text" id="inpProvider" class="form-input" placeholder="Ej. Sedapal S.A., Enel Distribución, Sunat..." minlength="3" maxlength="100" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="inpReceiptCode">Código de Recibo / Factura o Boleta<span class="req">*</span></label>
+              <input type="text" id="inpReceiptCode" class="form-input" placeholder="Ej. F001-00458 / REC-2026-01" minlength="3" maxlength="40" oninput="validateReceiptCodeRealtime(this.value)" required>
+              <div id="feedbackReceiptCode" class="ref-validation-feedback" style="display: none;"></div>
+              <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Obligatorio y único en todo el sistema (3 a 40 caracteres).</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpConcept">Concepto o Descripción del Pago</label>
+            <input type="text" id="inpConcept" class="form-input" placeholder="Ej. Consumo de agua sede principal, Alquiler de local..." maxlength="200">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpAmount">Importe (Monto S/)<span class="req">*</span></label>
+              <input type="number" id="inpAmount" class="form-input" step="0.01" min="0.10" max="1000000.00" placeholder="0.00" oninput="validateAmountInput(this)" onblur="checkAmountOnBlur(this)" required>
+              <span id="amountHelperText" style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Monto permitido: S/ 0.10 a S/ 1,000,000.00</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="inpDueDate">Fecha de Vencimiento<span class="req">*</span></label>
+              <input type="date" id="inpDueDate" class="form-input" min="2020-01-01" max="2035-12-31" oninput="validateYearDigits(this)" onblur="enforceDateBounds(this)" required>
+              <span id="dueDateHelperText" style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Fecha que figura en el recibo (si ya venció, se calcularán automáticamente los días de atraso).</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpPriority">Prioridad<span class="req">*</span></label>
+              <select id="inpPriority" class="form-select" required>
+                <option value="Alta">Alta (Urgente)</option>
+                <option value="Media" selected>Media</option>
+                <option value="Baja">Baja</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="inpCategory">Categoría</label>
+              <select id="inpCategory" class="form-select" onchange="onNewDebtCategoryChange(this.value)">
+                <option value="Servicios Básicos">Servicios Básicos (Agua/Luz)</option>
+                <option value="Alquiler">Alquiler de Inmuebles</option>
+                <option value="Telecomunicaciones">Telecomunicaciones / Internet</option>
+                <option value="Impuestos">Impuestos (SUNAT)</option>
+                <option value="Proveedores">Proveedores de Insumos</option>
+                <option value="Servicios Profesionales">Servicios Profesionales</option>
+                <option value="Mantenimiento">Mantenimiento y Limpieza</option>
+                <option value="Otros">Otros</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Datos Bancarios del Proveedor (visible automáticamente cuando Categoría = Proveedores) -->
+          <div id="providerBankGroup" style="display: none; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 16px;">
+            <strong style="display: block; color: #10b981; font-size: 0.82rem; margin-bottom: 8px;">🏦 Cuenta Bancaria Destino del Proveedor (para Pago Directo MP)</strong>
+            <div class="form-row" style="margin-bottom: 0;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpProviderBank" style="font-size: 0.74rem;">Banco del Proveedor</label>
+                <select id="inpProviderBank" class="form-select" onchange="validateProviderAccountRealtime('inpProviderAccount','inpProviderBank','fbNewProviderAccount')">
+                  <option value="">Seleccionar banco (opcional)</option>
+                  <option value="BCP (Banco de Crédito del Perú)">BCP (Banco de Crédito del Perú)</option>
+                  <option value="BBVA Perú">BBVA Perú</option>
+                  <option value="Interbank">Interbank</option>
+                  <option value="Scotiabank Perú">Scotiabank Perú</option>
+                  <option value="Banco de la Nación">Banco de la Nación</option>
+                  <option value="BanBif">BanBif</option>
+                  <option value="Otro Banco">Otro Banco</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpProviderAccount" style="font-size: 0.74rem;">N° de Cuenta o CCI del Proveedor</label>
+                <input type="text" id="inpProviderAccount" class="form-input" placeholder="Ej. 002-191-000458912045-81 (CCI 20 díg.)" maxlength="40" oninput="validateProviderAccountRealtime('inpProviderAccount','inpProviderBank','fbNewProviderAccount')">
+                <div id="fbNewProviderAccount" class="ref-validation-feedback" style="display: none;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpLocation">Local / Sede Autorizada<span class="req">*</span></label>
+            <select id="inpLocation" class="form-select" required>
+              <!-- Populated dynamically from authorized company config -->
+            </select>
+            <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Solo se permiten recibos de los locales autorizados por Gerencia.</span>
+          </div>
+
+          <!-- Recurring toggle -->
+          <div class="form-group" style="margin-top: 4px;">
+            <label class="form-checkbox-label">
+              <input type="checkbox" id="inpIsRecurring" onchange="toggleRecurringOptions(this.checked)">
+              <span>¿Es un pago recurrente mensual? (ej. agua, luz, teléfono, alquiler)</span>
+            </label>
+          </div>
+
+          <div class="form-group" id="groupRecurringCategory" style="display: none;">
+            <label class="form-label" for="inpRecurringCategory">Tipo de Servicio Recurrente</label>
+            <input type="text" id="inpRecurringCategory" class="form-input" placeholder="Ej. Agua, Luz, Internet, Renta mensual..." maxlength="60">
+            <span style="font-size: 0.74rem; color: #0891b2; margin-top: 4px; display: block;">💡 Servicios como luz, agua o internet no suelen ser fijos: podrás alterar el precio cada mes al programar o recibir el recibo.</span>
+          </div>
+
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalNewDebt')">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitNewDebt">Crear Tarea de Pago</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 2: REGISTRAR PAGO (ROL ASISTENTE) CON COMPROBANTE OBLIGATORIO
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalPayDebt">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+          Registrar Ejecución de Pago
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPayDebt')">&times;</button>
+      </div>
+      <form id="formPayDebt" onsubmit="handleExecutePayment(event)">
+        <input type="hidden" id="payDebtId">
+        <div class="modal-body">
+          
+          <div style="background: var(--bg-card-subtle); padding: 14px; border-radius: var(--radius-md); border: 1px solid var(--border-medium); margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Deuda a Cancelar:</span>
+                <h4 id="payDebtProvider" style="color: var(--text-heading); font-size: 1.05rem; margin-top: 2px;">Proveedor</h4>
+                <p id="payDebtConcept" style="font-size: 0.82rem; color: var(--text-muted);">Concepto</p>
+                <span id="payDebtReceiptCode" style="display: inline-block; margin-top: 4px; font-size: 0.74rem; font-weight: 700; color: #3b82f6;"></span>
+              </div>
+              <div style="text-align: right;">
+                <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Importe a Liquidar:</span>
+                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 2px;">
+                  <span style="font-size: 1.15rem; font-weight: 800; color: #10b981;">S/</span>
+                  <input type="number" step="0.01" min="0.01" max="1000000" id="inpPayAmount" class="form-input" style="width: 125px; font-size: 1.15rem; font-weight: 800; text-align: right; color: #10b981; padding: 4px 8px;" oninput="validateAmountInput(this)">
+                </div>
+                <span id="payRecurringHint" style="font-size: 0.72rem; color: #0891b2; display: none; margin-top: 3px;">
+                  &#8635; Recurrente variable (luz, agua, internet): puedes alterar el importe aquí según el recibo físico.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Payment Method -->
+          <div class="form-group">
+            <label class="form-label">Método de Pago<span class="req">*</span></label>
+            <div id="paymentMethodButtonsGrid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+              <button type="button" class="btn btn-secondary" id="btnMethodTransfer" onclick="selectPaymentMethod('Transferencia')" style="justify-content: center; font-size: 0.78rem; padding: 9px 6px; border-color: var(--accent-primary); background: rgba(59, 130, 246, 0.1);">
+                🏦 Transferencia
+              </button>
+              <button type="button" class="btn btn-secondary" id="btnMethodCash" onclick="selectPaymentMethod('Efectivo')" style="justify-content: center; font-size: 0.78rem; padding: 9px 6px;">
+                💵 Efectivo
+              </button>
+              <button type="button" class="btn btn-secondary" id="btnMethodDirect" onclick="selectPaymentMethod('Directo')" style="justify-content: center; font-size: 0.78rem; padding: 9px 6px;">
+                💙 Pago Directo MP
+              </button>
+            </div>
+            <input type="hidden" id="inpPaymentMethod" value="Transferencia">
+          </div>
+
+          <!-- Direct System Payment (Tarjeta previamente configurada por Administrador — pago directo en 1 clic sin salir de la web) -->
+          <div id="directPaymentControlsGroup" style="display: none; background: rgba(0, 158, 227, 0.07); border: 1.5px solid rgba(0, 158, 227, 0.35); border-radius: var(--radius-md); padding: 14px; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;">
+              <strong style="color: #009ee3; font-size: 0.9rem;">💳 Pago Directo a Proveedor</strong>
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <span class="badge-pill green" style="font-size: 0.7rem;" id="directProviderBadge">Pago Directo a Proveedor</span>
+                <span class="badge-pill amber" id="mpPayModalStatus" style="font-size: 0.7rem;">Sin configurar</span>
+              </div>
+            </div>
+
+            <!-- Estado del medio corporativo configurado por Gerencia (sin exponer datos de tarjeta ni pedir CVV) -->
+            <div id="directPaymentMethodsList" style="margin-bottom: 12px;">
+              <!-- Populated dynamically from state.config -->
+            </div>
+            <input type="hidden" id="selectedDirectMethodId" value="">
+
+            <div class="form-row" style="margin-bottom: 10px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpDirectProviderBank" style="font-size: 0.74rem;">Banco Destino del Proveedor</label>
+                <select id="inpDirectProviderBank" class="form-select" onchange="validateProviderAccountRealtime('inpDirectProviderAccount','inpDirectProviderBank','fbDirectProviderAccount')">
+                  <option value="">Seleccionar banco (opcional)</option>
+                  <option value="BCP (Banco de Crédito del Perú)">BCP (Banco de Crédito del Perú)</option>
+                  <option value="BBVA Perú">BBVA Perú</option>
+                  <option value="Interbank">Interbank</option>
+                  <option value="Scotiabank Perú">Scotiabank Perú</option>
+                  <option value="Banco de la Nación">Banco de la Nación</option>
+                  <option value="BanBif">BanBif</option>
+                  <option value="Otro Banco">Otro Banco</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpDirectProviderAccount" style="font-size: 0.74rem;">N° de Cuenta / CCI del Proveedor</label>
+                <input type="text" id="inpDirectProviderAccount" class="form-input" placeholder="Ej. 002-191-000458912045-81 (CCI 20 díg.)" maxlength="40" oninput="validateProviderAccountRealtime('inpDirectProviderAccount','inpDirectProviderBank','fbDirectProviderAccount')">
+                <div id="fbDirectProviderAccount" class="ref-validation-feedback" style="display: none;"></div>
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="inpDirectPayDate" style="font-size: 0.74rem;">Fecha del Pago</label>
+              <input type="datetime-local" id="inpDirectPayDate" class="form-input">
+            </div>
+            <div id="directSecurityCodeHint" style="font-size: 0.72rem; color: var(--text-muted);">
+              🔒 La tarjeta corporativa ya está preconfigurada de forma protegida por Gerencia. Solo haz clic en Pagar para ejecutar la operación y emitir el Voucher PDF oficial sin salir de la web.
+            </div>
+          </div>
+
+          <!-- Transfer fields -->
+          <div id="transferControlsGroup">
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="inpTransferRef">Código / N° de Operación Bancaria<span class="req">*</span></label>
+                <input type="text" id="inpTransferRef" class="form-input" placeholder="Ej. BCP-OPE-992384 (Obligatorio)" minlength="3" maxlength="50" oninput="validateReferenceRealtime(this.value, 'Transferencia')">
+                <div id="feedbackTransferRef" class="ref-validation-feedback" style="display: none;"></div>
+                <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Obligatorio y único para guardar el pago (mín. 3 caracteres).</span>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="inpPayDate">Fecha del Pago</label>
+                <input type="datetime-local" id="inpPayDate" class="form-input" oninput="validateYearDigits(this, true)" onblur="enforceDateBounds(this, true)">
+                <span id="payDateHelperText" style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Solo fecha de hoy. No se permiten pagos en fechas pasadas ni futuras.</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cash controls -->
+          <div id="cashControlsGroup" class="cash-control-panel" style="display: none;">
+            <div class="cash-control-header">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><line x1="12" y1="18" x2="12" y2="6"/></svg>
+              Control de Pago en Efectivo
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="inpCashVoucher">Código / N° de Recibo de Efectivo<span class="req">*</span></label>
+                <input type="text" id="inpCashVoucher" class="form-input" placeholder="Ej. REC-2186 (Obligatorio)" minlength="3" maxlength="30" oninput="validateReferenceRealtime(this.value, 'Efectivo')">
+                <div id="feedbackCashVoucher" class="ref-validation-feedback" style="display: none;"></div>
+                <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Obligatorio y único para guardar el pago (mín. 3 caracteres).</span>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="inpCashCustodian">Custodio</label>
+                <input type="text" id="inpCashCustodian" class="form-input" value="Caja Chica Administración" minlength="3" maxlength="60">
+              </div>
+            </div>
+            <div class="form-row" style="margin-bottom: 0;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpCashReceiverRole">¿Quién recibe el dinero?<span class="req">*</span></label>
+                <select id="inpCashReceiverRole" class="form-select">
+                  <option value="Cobrador / Proveedor" selected>Cobrador / Proveedor</option>
+                  <option value="Dueño / Propietario">Dueño / Propietario</option>
+                  <option value="Persona en Recepción">Persona en Recepción</option>
+                  <option value="Asistente">Asistente</option>
+                  <option value="Otro">Otro</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpCashReceiver">Nombre o Detalle (Opcional)</label>
+                <input type="text" id="inpCashReceiver" class="form-input" placeholder="Ej. Carlos Vega - DNI 40918231" maxlength="100">
+              </div>
+            </div>
+          </div>
+
+          <!-- MANDATORY PROOF UPLOAD (for Transferencia / Efectivo) -->
+          <div class="form-group" id="voucherProofSection" style="margin-top: 18px;">
+            <label class="form-label" style="display: flex; justify-content: space-between; align-items: center;">
+              <span>Comprobante de Pago Obligatorio (PDF o Imagen)<span class="req">*</span></span>
+              <span class="badge-pill indigo" style="font-size: 0.72rem; padding: 3px 8px;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 3px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                Auditoría Criptográfica SHA-256
+              </span>
+            </label>
+            <div class="upload-dropzone required-missing" id="dropzonePaymentProof" onclick="document.getElementById('filePaymentProof').click()">
+              <input type="file" id="filePaymentProof" accept="image/*,.pdf" style="display: none;" onchange="handleFilePaymentProofSelect(this)">
+              <div class="upload-icon">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+              </div>
+              <p style="font-size: 0.88rem; font-weight: 700; color: var(--text-heading);" id="proofDropzoneLabel">
+                Adjunta aquí la constancia bancaria o recibo de caja firmado
+              </p>
+              <p style="font-size: 0.76rem; color: var(--text-muted); margin-top: 3px;" id="proofOwnerHint">
+                El sistema valida automáticamente titularidad (OCR/PDF/QR), no duplicidad visual/textual y que no haya sido subido previamente.
+              </p>
+            </div>
+            <div id="paymentProofPreviewContainer"></div>
+            <!-- Live Security & Ownership Audit Panel -->
+            <div id="proofAuditBox" style="display: none; margin-top: 10px;"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpPaymentNotes">Observaciones o Notas Adicionales</label>
+            <input type="text" id="inpPaymentNotes" class="form-input" placeholder="Ej. Pago realizado puntualmente sin recargo" maxlength="250">
+          </div>
+
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalPayDebt')">Cancelar</button>
+          <button type="submit" class="btn btn-success" id="btnSubmitPayment" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+            Confirmar y Marcar como Pagado
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 3: EXCEPCIÓN GERENTE (ASUMIR PAGO DIRECTAMENTE)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalManagerAssume">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title" style="color: #6366f1;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          Excepción de Gerencia: Asumir Pago Directo
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalManagerAssume')">&times;</button>
+      </div>
+      <form id="formManagerAssume" onsubmit="handleConfirmManagerAssume(event)">
+        <input type="hidden" id="assumeDebtId">
+        <div class="modal-body">
+          <div style="background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35); padding: 14px; border-radius: var(--radius-md); margin-bottom: 18px;">
+            <p style="font-size: 0.88rem; color: var(--text-heading); line-height: 1.5;">
+              Como <strong>Gerente General</strong>, por regla no pagas deudas salvo excepciones especiales donde tú mismo indiques que te encargarás personalmente.
+            </p>
+          </div>
+
+          <div style="background: var(--bg-card-subtle); padding: 14px; border-radius: var(--radius-md); border: 1px solid var(--border-medium); margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase;">Proveedor:</span>
+                <h4 id="assumeProvider" style="color: var(--text-heading); font-size: 1.05rem;">-</h4>
+              </div>
+              <div style="text-align: right;">
+                <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase;">Monto:</span>
+                <div id="assumeAmount" style="font-size: 1.25rem; font-weight: 800; color: #6366f1;">S/ 0.00</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpManagerReason">Motivo / Justificación de la Excepción<span class="req">*</span></label>
+            <textarea id="inpManagerReason" class="form-textarea" rows="3" placeholder="Ej. Negociación directa de addenda contractual con socios o pago con fondo confidencial..." minlength="5" maxlength="300" required></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalManagerAssume')">Cancelar</button>
+          <button type="submit" class="btn btn-primary" style="background: #4f46e5; border-color: #6366f1;">
+            Asumir Responsabilidad de este Pago
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 3B: AVISO DE PAGO GESTIONADO POR GERENCIA GENERAL
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalManagerAssumedNotice">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title" style="color: #6366f1;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          Gestionado por el Gerente General
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalManagerAssumedNotice')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: var(--radius-md); padding: 16px; margin-bottom: 18px;">
+          <div style="display: flex; align-items: flex-start; gap: 12px;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <div>
+              <strong style="color: var(--text-heading); font-size: 0.95rem; display: block; margin-bottom: 4px;">
+                Pago Bajo Supervisión de Gerencia
+              </strong>
+              <p style="font-size: 0.85rem; color: var(--text-main); line-height: 1.45;">
+                El <strong>Gerente General (Carlos Mendoza)</strong> ha indicado explícitamente que él se encargará de realizar y gestionar este pago directamente. Por esta razón, el asistente contable no debe liquidarlo ni registrarlo.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div style="background: var(--bg-card-subtle); padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border-medium); margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div>
+              <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Proveedor / Destinatario:</span>
+              <h4 id="noticeProvider" style="color: var(--text-heading); font-size: 1.1rem; margin-top: 2px;">-</h4>
+            </div>
+            <div style="text-align: right;">
+              <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Importe:</span>
+              <div id="noticeAmount" style="font-size: 1.25rem; font-weight: 800; color: #6366f1;">S/ 0.00</div>
+            </div>
+          </div>
+
+          <div>
+            <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Motivo registrado por Gerencia:</span>
+            <p id="noticeReason" style="font-size: 0.88rem; color: var(--text-heading); font-style: italic; margin-top: 5px; padding: 12px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border-subtle); line-height: 1.45;">
+              "-"
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalManagerAssumedNotice')">
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 4: VISOR DE DOCUMENTOS Y AUDITORÍA CONTABLE (BOLETA Y PAGO SIMULTÁNEO)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalDocViewer">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 class="modal-title" id="viewerTitle">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          Auditoría Documentaria: Boleta por Pagar vs Comprobante de Pago
+        </h3>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <!-- Discreet Gear Menu Button -->
+          <div class="gear-dropdown-container">
+            <button type="button" class="btn-subtle-gear" id="btnPostitGear" onclick="togglePostitGearMenu(event)" title="Opciones del Post-it (Editar o Borrar)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+            <div class="gear-dropdown-menu" id="postitGearDropdown" style="display: none;">
+              <button type="button" class="gear-menu-item" onclick="openEditPostitModal()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Editar Post-it
+              </button>
+              <div class="gear-menu-divider"></div>
+              <button type="button" class="gear-menu-item danger" onclick="openDeletePostitModal()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+                Borrar Post-it
+              </button>
+            </div>
+          </div>
+          <button type="button" class="modal-close-btn" onclick="closeModal('modalDocViewer')">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body" id="viewerModalBody" style="padding: 18px 24px;">
+        <div id="viewerContentArea">
+          <!-- Dynamic: Dual comparison or single doc view rendered via JS -->
+        </div>
+      </div>
+      <div class="modal-footer" id="viewerFooter">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalDocViewer')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 5: RECURRENTES DEL PRÓXIMO MES
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalRecurring">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+          Pagos Recurrentes del Próximo Mes (Agua, Luz, Servicios)
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalRecurring')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 16px;">
+          Esta herramienta permite pre-programar automáticamente las obligaciones recurrentes del próximo mes. Como los recibos de <strong>luz, agua e internet</strong> no suelen ser fijos, <strong>puedes alterar el importe</strong> de cada servicio en la casilla correspondiente antes de programarlo.
+        </p>
+
+        <div id="recurringListContainer" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px;">
+          <!-- Dynamically populated with editable amount inputs -->
+        </div>
+
+        <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: var(--radius-md); padding: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <strong style="color: #10b981; font-size: 0.95rem;">¿Deseas programar las cuotas para el mes entrante?</strong>
+              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;" id="recurringTargetDesc">
+                Se generarán las tareas de pago pendientes correspondientes con los importes indicados arriba.
+              </p>
+            </div>
+            <button type="button" class="btn btn-success" id="btnGenerateRecurring" onclick="handleGenerateNextMonthRecurring()">
+              Programar Próximo Mes
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalRecurring')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+
+
+
+  <!-- ==========================================================================
+       MODAL 6: EDITAR POST-IT
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalEditDebt">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          Editar Información del Post-it
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalEditDebt')">&times;</button>
+      </div>
+      <form id="formEditDebt" onsubmit="handleSaveEditDebt(event)">
+        <input type="hidden" id="editDebtId">
+        <div class="modal-body">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpEditProvider">Proveedor o Entidad<span class="req">*</span></label>
+              <input type="text" id="inpEditProvider" class="form-input" required minlength="3" maxlength="100">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="inpEditReceiptCode">Código de Recibo / Factura<span class="req">*</span></label>
+              <input type="text" id="inpEditReceiptCode" class="form-input" placeholder="Ej. F001-00458" required minlength="3" maxlength="40" oninput="validateEditReceiptCodeRealtime(this.value)">
+              <div id="feedbackEditReceiptCode" class="ref-validation-feedback" style="display: none;"></div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpEditConcept">Concepto o Descripción</label>
+            <input type="text" id="inpEditConcept" class="form-input" maxlength="200">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpEditAmount">Monto a Liquidar (S/)<span class="req">*</span></label>
+              <div style="position: relative;">
+                <span style="position: absolute; left: 12px; top: 11px; font-weight: 700; color: var(--text-muted);">S/</span>
+                <input type="number" id="inpEditAmount" class="form-input" style="padding-left: 36px; font-weight: 800;" step="0.01" min="0.10" max="1000000" required oninput="validateAmountInput(this)">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="inpEditDueDate">Fecha de Vencimiento<span class="req">*</span></label>
+              <input type="date" id="inpEditDueDate" class="form-input" min="2020-01-01" max="2035-12-31" oninput="validateYearDigits(this)" onblur="enforceDateBounds(this)" required>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="inpEditCategory">Categoría</label>
+              <select id="inpEditCategory" class="form-select" onchange="onEditDebtCategoryChange(this.value)">
+                <option value="Servicios Básicos">Servicios Básicos (Agua/Luz)</option>
+                <option value="Alquiler">Alquiler de Inmuebles</option>
+                <option value="Telecomunicaciones">Telecomunicaciones / Internet</option>
+                <option value="Impuestos">Impuestos (SUNAT)</option>
+                <option value="Proveedores">Proveedores de Insumos</option>
+                <option value="Servicios Profesionales">Servicios Profesionales</option>
+                <option value="Mantenimiento">Mantenimiento y Limpieza</option>
+                <option value="Otros">Otros</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="inpEditPriority">Nivel de Prioridad</label>
+              <select id="inpEditPriority" class="form-select">
+                <option value="Alta">Alta</option>
+                <option value="Media">Media</option>
+                <option value="Baja">Baja</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="editProviderBankGroup" style="display: none; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 16px;">
+            <strong style="display: block; color: #10b981; font-size: 0.8rem; margin-bottom: 8px;">🏦 Cuenta Bancaria Destino del Proveedor</strong>
+            <div class="form-row" style="margin-bottom: 0;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpEditProviderBank" style="font-size: 0.74rem;">Banco</label>
+                <select id="inpEditProviderBank" class="form-select">
+                  <option value="">Seleccionar banco (opcional)</option>
+                  <option value="BCP (Banco de Crédito del Perú)">BCP (Banco de Crédito del Perú)</option>
+                  <option value="BBVA Perú">BBVA Perú</option>
+                  <option value="Interbank">Interbank</option>
+                  <option value="Scotiabank Perú">Scotiabank Perú</option>
+                  <option value="Banco de la Nación">Banco de la Nación</option>
+                  <option value="BanBif">BanBif</option>
+                  <option value="Otro Banco">Otro Banco</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="inpEditProviderAccount" style="font-size: 0.74rem;">N° de Cuenta / CCI</label>
+                <input type="text" id="inpEditProviderAccount" class="form-input" placeholder="Ej. 002-191-004589120-045" maxlength="80">
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="inpEditLocation">Local / Sede Autorizada</label>
+            <select id="inpEditLocation" class="form-select"></select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalEditDebt')">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveEditDebt">Guardar Cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ==========================================================================
+       MODAL 7: CONFIRMAR ELIMINACIÓN DE POST-IT
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalConfirmDeleteDebt">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header" style="border-bottom-color: rgba(239, 68, 68, 0.2);">
+        <h3 class="modal-title" style="color: #ef4444;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          ¿Eliminar este Post-it?
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalConfirmDeleteDebt')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 0.9rem; color: var(--text-heading); margin-bottom: 14px;">
+          ¿De verdad deseas borrar permanentemente este registro?
+        </p>
+
+        <div style="background: var(--bg-card-subtle); padding: 14px; border-radius: 8px; border: 1px solid var(--border-medium); margin-bottom: 16px;">
+          <strong id="deleteDebtProvider" style="display: block; font-size: 1rem; color: var(--text-heading);">-</strong>
+          <span id="deleteDebtConcept" style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-top: 2px;">-</span>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-subtle);">
+            <span id="deleteDebtDate" style="font-size: 0.78rem; color: var(--text-muted);">-</span>
+            <strong id="deleteDebtAmount" style="font-size: 1.05rem; color: #ef4444;">S/ 0.00</strong>
+          </div>
+        </div>
+
+        <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; color: #ef4444; line-height: 1.45;">
+          ⚠️ Esta acción eliminará la obligación del tablero y del sistema. Esta operación no se puede revertir.
+        </div>
+        <input type="hidden" id="deleteDebtId">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalConfirmDeleteDebt')">Cancelar</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmDeleteDebt" onclick="handleConfirmDeletePostit()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          Sí, Eliminar Post-it
+        </button>
+      </div>
+    </div>
+  </div>
+  <!-- ==========================================================================
+       MODAL 8: CONFIGURAR TITULAR Y LOCALES AUTORIZADOS (ROL GERENTE)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalCompanyConfig">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 class="modal-title" style="color: #6366f1;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Configuración de Titular y Locales Autorizados
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalCompanyConfig')">&times;</button>
+      </div>
+      <form id="formCompanyConfig" onsubmit="handleSaveCompanyConfig(event)">
+        <div class="modal-body">
+          <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 16px; font-size: 0.82rem; color: var(--text-heading); line-height: 1.45;">
+            Todo recibo o factura (PDF o imagen) se audita automáticamente contra el <strong>Titular Autorizado</strong> y sus <strong>Locales / Suministros</strong>. Cualquier comprobante emitido a nombre de otra persona será <strong>bloqueado</strong>; si una imagen es borrosa o ilegible, quedará <strong>en revisión para tu aprobación</strong>.
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="cfgOwnerName">Nombre Completo o Razón Social del Titular<span class="req">*</span></label>
+              <input type="text" id="cfgOwnerName" class="form-input" placeholder="Ej. TechSolutions Perú S.A.C. o Juan Pérez García" minlength="3" maxlength="120" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cfgOwnerDocument">DNI (8 dígitos) o RUC (11 dígitos)</label>
+              <input type="text" id="cfgOwnerDocument" class="form-input" placeholder="Ej. 20601827361 o 40918231" maxlength="11">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="cfgOwnerAliases">Nombres Alternativos / Co-titulares (opcional, separados por coma)</label>
+            <input type="text" id="cfgOwnerAliases" class="form-input" placeholder="Ej. Carlos Mendoza, TechSolutions SAC">
+            <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">Si los recibos llegan con una abreviatura o segundo nombre del mismo dueño, agrégalo aquí.</span>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin: 18px 0 10px;">
+            <div>
+              <strong style="color: var(--text-heading); font-size: 0.92rem;">Locales / Sedes Autorizadas</strong>
+              <div style="font-size: 0.74rem; color: var(--text-muted);">Define los locales del titular y opcionalmente sus N° de suministro / medidor (luz, agua, internet).</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addConfigLocationRow()">
+              + Agregar Local
+            </button>
+          </div>
+
+          <div id="cfgLocationsContainer" style="display: flex; flex-direction: column; gap: 10px;">
+            <!-- Populated dynamically -->
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border-subtle); margin: 20px 0;">
+
+          <!-- SECCIÓN 2: TARJETAS CORPORATIVAS CONFIGURADAS POR EL ADMINISTRADOR -->
+          <div style="margin-bottom: 12px;">
+            <strong style="color: #10b981; font-size: 0.94rem;">💳 Tarjetas Corporativas (Pago Directo a Proveedores)</strong>
+            <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Configura aquí las tarjetas de débito o crédito habilitadas para pagar a proveedores directamente desde el sistema (solo se pedirán los 3 dígitos CVV al pagar).</div>
+          </div>
+
+          <div id="cfgPaymentMethodsList" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+            <!-- Populated dynamically -->
+          </div>
+
+          <div style="background: var(--bg-card-subtle); border: 1px dashed var(--border-medium); border-radius: 8px; padding: 12px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <strong style="font-size: 0.8rem; color: var(--text-heading);">+ Registrar Nueva Tarjeta de Débito o Crédito</strong>
+              <button type="button" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 3px 8px;" onclick="fillSampleCardForm()">
+                🧪 Rellenar tarjeta de prueba
+              </button>
+            </div>
+            <div class="form-row" style="margin-bottom: 8px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Modalidad</label>
+                <select id="newPmCardType" class="form-select">
+                  <option value="Débito">Tarjeta de Débito</option>
+                  <option value="Crédito">Tarjeta de Crédito</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Marca</label>
+                <select id="newPmBrand" class="form-select">
+                  <option value="Visa">Visa</option>
+                  <option value="Mastercard">Mastercard</option>
+                  <option value="American Express">American Express</option>
+                  <option value="Diners Club">Diners Club</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Alias / Banco</label>
+                <input type="text" id="newPmLabel" class="form-input" placeholder="Ej. Visa Empresarial Interbank">
+              </div>
+            </div>
+            <div class="form-row" style="margin-bottom: 8px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Número de Tarjeta (16 dígitos o últimos 4)</label>
+                <input type="text" id="newPmIdentifier" class="form-input" placeholder="Ej. 4532 8810 9901 4532 o 4532">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Vencimiento (MM/AA)</label>
+                <input type="text" id="newPmExpiry" class="form-input" placeholder="Ej. 08/29" maxlength="5" value="08/29">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 0.72rem;">Saldo / Línea Disponible (S/)</label>
+                <input type="number" id="newPmBalance" class="form-input" step="0.01" min="0" value="15000">
+              </div>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <span style="font-size: 0.72rem; color: var(--text-muted);">🔒 Los datos de la tarjeta quedan protegidos en bóveda del Administrador y nunca se muestran al Asistente.</span>
+              <button type="button" class="btn btn-success btn-sm" onclick="handleAddPaymentMethod()">
+                + Guardar Tarjeta
+              </button>
+            </div>
+          </div>
+
+          <!-- SECCIÓN 2B: PASARELA MERCADO PAGO (CHECKOUT API EMBEBIDO — SIN SALIR DE LA WEB) -->
+          <div style="background: rgba(0, 158, 227, 0.08); border: 1.5px solid rgba(0, 158, 227, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <div>
+                <strong style="color: #009ee3; font-size: 0.94rem;">💙 Pasarela Mercado Pago (Directo en la Web — Sandbox / Producción)</strong>
+                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Pega aquí tu <strong>Public Key</strong> y <strong>Access Token</strong> de prueba de <em>mercadopago.com.pe/developers</em> (los dos campos de la pantalla "Credenciales"). El Access Token se guarda en bóveda local ignorada por Git.</div>
+              </div>
+              <span class="badge-pill amber" id="cfgMpStatusBadge" style="font-size: 0.74rem;">Sin configurar</span>
+            </div>
+
+            <div class="form-row" style="margin-bottom: 10px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfgMpPublicKey" style="font-size: 0.74rem;">Public Key de Mercado Pago</label>
+                <input type="text" id="cfgMpPublicKey" class="form-input" placeholder="APP_USR-xxxxxxxx-xxxx-..." autocomplete="off">
+                <span id="cfgMpPubKeyHint" style="font-size: 0.7rem; color: var(--text-muted); display: block; margin-top: 2px;"></span>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfgMpAccessToken" style="font-size: 0.74rem;">Access Token de Mercado Pago (secreto)</label>
+                <input type="password" id="cfgMpAccessToken" class="form-input" placeholder="APP_USR-... o TEST-..." autocomplete="new-password">
+                <span id="cfgMpTokenHint" style="font-size: 0.7rem; color: var(--text-muted); display: block; margin-top: 2px;"></span>
+              </div>
+            </div>
+
+            <div class="form-row" style="margin-bottom: 10px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfgMpEnv" style="font-size: 0.74rem;">Entorno</label>
+                <select id="cfgMpEnv" class="form-select">
+                  <option value="sandbox">Sandbox (Pruebas gratis — recomendado)</option>
+                  <option value="production">Producción (Dinero real)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfgMpCurrency" style="font-size: 0.74rem;">Moneda</label>
+                <select id="cfgMpCurrency" class="form-select">
+                  <option value="PEN">PEN (Soles — Perú)</option>
+                  <option value="USD">USD (Dólares)</option>
+                  <option value="ARS">ARS (Pesos Argentinos)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <span style="font-size: 0.72rem; color: var(--text-muted);">
+                🧪 Tarjeta prueba MP Perú: <code>4009 1753 3280 6176</code> &bull; CVV <code>123</code> &bull; Venc <code>11/30</code> &bull; Titular: <code>APRO</code>
+              </span>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" class="btn btn-primary btn-sm" style="background: #009ee3; border-color: #009ee3; color: #fff;" onclick="handleSaveMpConfig(false)">
+                  💙 Guardar Mercado Pago
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="handleSaveMpConfig(true)" title="Quitar credenciales">
+                  Limpiar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border-subtle); margin: 20px 0;">
+
+          <!-- SECCIÓN 3: CONFIGURACIÓN DE CORREO PARA ENVÍO DE REPORTES PDF -->
+          <div style="margin-bottom: 10px;">
+            <strong style="color: #3b82f6; font-size: 0.94rem;">📧 Envío de Reporte Mensual en PDF por Correo</strong>
+            <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Configura un correo destino por defecto y opcionalmente una API Key de Resend o servidor SMTP (ej. Gmail con contraseña de aplicación) para envío directo a bandeja real.</div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="cfgDefaultEmail">Correo Destinatario por Defecto</label>
+              <input type="email" id="cfgDefaultEmail" class="form-input" placeholder="gerente@empresa.com">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cfgResendKey">Resend API Key (Opcional — recomendado en Render)</label>
+              <input type="password" id="cfgResendKey" class="form-input" placeholder="re_xxxxxxxxxxxx">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="cfgSmtpHost">SMTP Host (Opcional, ej. smtp.gmail.com)</label>
+              <input type="text" id="cfgSmtpHost" class="form-input" placeholder="smtp.gmail.com">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cfgSmtpUser">SMTP Usuario / Correo Remitente</label>
+              <input type="email" id="cfgSmtpUser" class="form-input" placeholder="tucorreo@gmail.com">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cfgSmtpPass">SMTP Contraseña de Aplicación</label>
+              <input type="password" id="cfgSmtpPass" class="form-input" placeholder="••••••••••••">
+            </div>
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border-subtle); margin: 20px 0;">
+
+          <!-- SECCIÓN 4: HERRAMIENTAS DE PRUEBA PARA EXPOSICIÓN -->
+          <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <strong style="color: var(--text-heading); font-size: 0.86rem;">🧪 Datos de Prueba para Exposición</strong>
+              <div style="font-size: 0.74rem; color: var(--text-muted);">Carga datos de prueba de los últimos 12 meses (incluye deudas arrastradas, una que vence HOY, proveedores y pagadas en el reporte) o limpia todo en 1 clic.</div>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="handleSeedDemoData()">🧪 Cargar Demo 12 Meses</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="handleClearAllData()">🗑️ Limpiar Todo</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalCompanyConfig')">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveCompanyConfig">Guardar Configuración</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       MODAL 9: RECHAZAR DOCUMENTO EN REVISIÓN (ROL GERENTE - OPCIÓN B)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalRejectReview">
+    <div class="modal-content" style="max-width: 480px;">
+      <div class="modal-header" style="border-bottom-color: rgba(239, 68, 68, 0.25);">
+        <h3 class="modal-title" style="color: #ef4444;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+          Rechazar Documento en Revisión
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalRejectReview')">&times;</button>
+      </div>
+      <form id="formRejectReview" onsubmit="handleConfirmRejectReview(event)">
+        <input type="hidden" id="rejectDebtId">
+        <input type="hidden" id="rejectTarget" value="debt">
+        <div class="modal-body">
+          <p id="rejectInfoText" style="font-size: 0.88rem; color: var(--text-heading); margin-bottom: 14px; line-height: 1.45;"></p>
+          <div class="form-group">
+            <label class="form-label" for="inpRejectReason">Motivo del Rechazo<span class="req">*</span></label>
+            <textarea id="inpRejectReason" class="form-textarea" rows="3" placeholder="Ej. La imagen es borrosa y no corresponde a nuestros recibos autorizados..." minlength="5" maxlength="300" required></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalRejectReview')">Cancelar</button>
+          <button type="submit" class="btn btn-danger">Confirmar Rechazo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       MODAL 10: REPORTE MENSUAL EN PDF Y ENVÍO AL CORREO (ÚNICA VISTA DE PAGADAS)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalMonthlyReport">
+    <div class="modal-content wide">
+      <div class="modal-header">
+        <h3 class="modal-title" style="color: #10b981;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Reporte Mensual de Deudas y Pagos (PDF y Correo)
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalMonthlyReport')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; background: var(--bg-card-subtle); padding: 14px; border-radius: 10px; border: 1px solid var(--border-medium);">
+          <div style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;">
+            <div>
+              <label class="form-label" for="reportMonthInput" style="font-size: 0.74rem;">Periodo del Reporte</label>
+              <input type="month" id="reportMonthInput" class="form-input" onchange="loadMonthlyReportData(this.value)" style="min-width: 170px;">
+            </div>
+            <a id="btnDownloadMonthlyPdf" href="/api/reports/monthly/pdf" target="_blank" class="btn btn-secondary btn-sm" style="height: 38px; display: inline-flex; align-items: center;">
+              ⬇️ Descargar PDF
+            </a>
+          </div>
+          <form onsubmit="handleSendMonthlyReportEmail(event)" style="display: flex; align-items: flex-end; gap: 8px; flex: 1; min-width: 280px; justify-content: flex-end; flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 200px;">
+              <label class="form-label" for="inpReportEmail" style="font-size: 0.74rem;">Enviar PDF al Correo Electrónico</label>
+              <input type="email" id="inpReportEmail" class="form-input" placeholder="correo@ejemplo.com" required>
+            </div>
+            <button type="submit" class="btn btn-success btn-sm" id="btnSendReportEmail" style="height: 38px;">
+              📧 Enviar PDF al Correo
+            </button>
+          </form>
+        </div>
+
+        <div id="reportEmailStatusBox" style="display: none; margin-bottom: 14px;"></div>
+
+        <!-- KPI Summary Strip -->
+        <div class="analytics-totals-strip" style="margin-bottom: 16px;">
+          <div class="analytics-mini-pill paid">
+            <span>Total Pagado del Mes</span>
+            <strong id="repTotalPaid">S/ 0.00</strong>
+          </div>
+          <div class="analytics-mini-pill pending">
+            <span>Total Pendiente del Mes</span>
+            <strong id="repTotalPending">S/ 0.00</strong>
+          </div>
+          <div class="analytics-mini-pill">
+            <span>Total Consolidado</span>
+            <strong id="repTotalMonth">S/ 0.00</strong>
+          </div>
+        </div>
+
+        <h4 style="color: #10b981; font-size: 0.92rem; margin-bottom: 8px;">1. Deudas Pagadas del Periodo (<span id="repPaidCount">0</span>)</h4>
+        <div class="table-wrapper" style="display: block; max-height: 220px; overflow-y: auto; margin-bottom: 16px;">
+          <table class="debts-table">
+            <thead>
+              <tr>
+                <th>Venc.</th>
+                <th>Recibo</th>
+                <th>Proveedor</th>
+                <th>Método / Ref</th>
+                <th>Fecha Pago</th>
+                <th style="text-align: right;">Importe</th>
+                <th style="text-align: center;">Voucher</th>
+              </tr>
+            </thead>
+            <tbody id="repPaidTableBody"></tbody>
+          </table>
+        </div>
+
+        <h4 style="color: #f59e0b; font-size: 0.92rem; margin-bottom: 8px;">2. Deudas Pendientes del Periodo (<span id="repPendingCount">0</span>)</h4>
+        <div class="table-wrapper" style="display: block; max-height: 200px; overflow-y: auto;">
+          <table class="debts-table">
+            <thead>
+              <tr>
+                <th>Venc.</th>
+                <th>Recibo</th>
+                <th>Proveedor</th>
+                <th>Local / Categoría</th>
+                <th style="text-align: right;">Importe</th>
+              </tr>
+            </thead>
+            <tbody id="repPendingTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalMonthlyReport')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       MODAL 10: EDITAR NOMBRE DEL GERENTE (EXCLUSIVO ROL GERENTE)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalEditManagerName">
+    <div class="modal-content" style="max-width: 460px;">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          Cambiar Nombre del Gerente
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalEditManagerName')">&times;</button>
+      </div>
+      <form id="formEditManagerName" onsubmit="handleSaveManagerName(event)">
+        <div class="modal-body">
+          <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 14px; line-height: 1.45;">
+            Solo el <strong>Gerente General</strong> puede modificar su propio nombre. Al actualizarlo, el sistema aceptará automáticamente boletas y recibos emitidos a nombre de esta persona (y seguirá bloqueando recibos de terceros).
+          </p>
+          <div class="form-group">
+            <label class="form-label" for="inpManagerProfileName">Nombre Completo del Gerente<span class="req">*</span></label>
+            <input type="text" id="inpManagerProfileName" class="form-input" placeholder="Ej. Carlos Mendoza" minlength="3" maxlength="100" required>
+            <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 4px;">Se sincroniza de inmediato con el titular autorizado para validar recibos de luz, agua, internet o facturas.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalEditManagerName')">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveManagerName">Guardar Nombre</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Document Intelligence Libraries (QR, PDF.js, Tesseract OCR - graceful fallback if offline) -->
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+
+  <!-- Mercado Pago Official JS SDK v2 (tokenización directa en el navegador, sin salir de la web) -->
+  <script src="https://sdk.mercadopago.com/js/v2" defer></script>
+
+  <!-- Core App Logic -->
+  <script src="js/app.js"></script>
+</body>
+</html>

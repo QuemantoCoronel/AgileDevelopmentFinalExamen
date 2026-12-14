@@ -1,0 +1,26 @@
+# Dependency directories
+node_modules/
+package-lock.json
+
+# Environment and system files
+.env
+data/local-secrets.json
+data/sent-emails.json
+uploads/reports/*.pdf
+uploads/*.pdf
+facturas-prueba/
+Entrega_Final_*.docx
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary and office lock files
+~$*
+*.tmp
+*.temp
+__pycache__/
+*.pyc
+
+# IDE files
+.vscode/
+.idea/

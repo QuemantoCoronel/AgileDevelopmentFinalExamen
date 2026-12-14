@@ -1,0 +1,22 @@
+{
+  "name": "PayControl Enterprise - Control de Deudas",
+  "short_name": "PayControl",
+  "description": "Sistema de control de cuentas por pagar con notificaciones en dispositivo, pagos directos y reportes PDF.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#3b82f6",
+  "icons": [
+    {
+      "src": "/assets/logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/assets/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
+
