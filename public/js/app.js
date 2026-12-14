@@ -267,12 +267,6 @@ async function handleLoginSubmit(e) {
   }
 }
 
-function fillAndLogin(email, password) {
-  document.getElementById('loginEmail').value = email;
-  document.getElementById('loginPassword').value = password;
-  document.getElementById('loginForm').dispatchEvent(new Event('submit', { cancelable: true }));
-}
-
 function handleLogout() {
   sessionStorage.removeItem('paycontrol_user');
   state.currentUser = null;
