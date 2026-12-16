@@ -2142,7 +2142,7 @@ function renderAuditInspectionResult(auditBox, insp, fileHash, targetFileObj, is
           <strong>COMPROBANTE AUDITADO Y VERIFICADO</strong>
         </div>
         <div class="verified-chips">
-          <span class="badge-chip green">✓ Titular: ${escapeHtml(ownerName)}</span>
+          <span class="badge-chip green">✓ Comprobante Legible</span>
           <span class="badge-chip blue">🔒 SHA-256: ${(insp?.fileHash || fileHash || '').substring(0, 10)}... (Único)</span>
           ${targetFileObj.qrData ? `<span class="badge-chip purple">✓ QR Único</span>` : ''}
           ${insp?.matchedLocationName ? `<span class="badge-chip purple">📍 Suministro: ${escapeHtml(insp.matchedLocationName)}</span>` : ''}

@@ -193,16 +193,18 @@ async function runTests() {
       }
     });
 
-    await test('T06 - Rechaza PDF emitido a otra empresa ajena (RUC tercero)', async () => {
+    await test('T06 - Acepta PDF legible de cualquier nombre/RUC sin restriccion de titular (flujo rapido)', async () => {
       const res = await api('POST', '/api/debts', {
         provider: 'Ferreteria Central',
         receiptCode: 'B003-88129',
         amount: 780,
         dueDate: today,
-        receipts: [{ name: 'ajena.pdf', type: 'application/pdf', dataUrl: alienPdf }]
+        receipts: [{ name: 'cualquier_titular.pdf', type: 'application/pdf', dataUrl: alienPdf }]
       });
-      assert.strictEqual(res.status, 400);
-      assert.ok(res.json.message.includes('ajeno'), res.json.message);
+      assert.strictEqual(res.status, 201, res.json.message);
+      assert.strictEqual(res.json.data.approvalStatus, 'approved');
+      // Limpiar para no afectar recuentos de T07-T10
+      await api('DELETE', `/api/debts/${res.json.data.id}`);
     });
 
     let debt1Id = '';
@@ -336,15 +338,6 @@ async function runTests() {
         proofFile: { name: 'voucher.pdf', type: 'application/pdf', dataUrl: pdf3 }
       });
       assert.strictEqual(rDupCode.status, 409);
-
-      // Comprobante ajeno -> rechazado 400
-      const rAlien = await api('PUT', `/api/debts/${debt1Id}/pay`, {
-        method: 'Transferencia',
-        paidDate: `${today}T10:00`,
-        transactionRef: 'OP-DEC-9001',
-        proofFile: { name: 'ajeno.pdf', type: 'application/pdf', dataUrl: alienPdf }
-      });
-      assert.strictEqual(rAlien.status, 400);
 
       // Liquidación válida con código único y PDF único -> 200
       const rOk = await api('PUT', `/api/debts/${debt1Id}/pay`, {
@@ -601,20 +594,21 @@ async function runTests() {
       assert.strictEqual(rOwner.status, 201, rOwner.json.message);
       assert.strictEqual(rOwner.json.data.approvalStatus, 'approved');
 
-      // Recibo de OTRA persona natural (SIN RUC!) -> BLOQUEADO 400
+      // Recibo de otra persona natural (flujo rapido sin restriccion de nombre del gerente) -> APROBADO 201
       const pdfOtherPerson = 'data:application/pdf;base64,' + Buffer.from(
         '%PDF-1.4\n4 0 obj << /Length 120 >> stream\nBT (RECIBO LUZ - Cliente: Maria Quispe Ramos - Consumo S/ 140.00) Tj ET\nendstream endobj\n%%EOF',
         'latin1'
       ).toString('base64');
       const rOther = await api('POST', '/api/debts', {
         provider: 'Enel Sur',
-        receiptCode: 'PROF-ALIEN-01',
+        receiptCode: 'PROF-OTHER-01',
         amount: 140,
         dueDate: today,
         locationId: 'loc-sur',
         receipts: [{ name: 'recibo_maria.pdf', type: 'application/pdf', dataUrl: pdfOtherPerson }]
       });
-      assert.strictEqual(rOther.status, 400, 'Debe bloquear recibo de otra persona natural aunque no tenga RUC');
+      assert.strictEqual(rOther.status, 201, rOther.json.message);
+      assert.strictEqual(rOther.json.data.approvalStatus, 'approved');
 
       // Recibo verificado por N° de suministro autorizado (8899001) -> APROBADO 201
       const pdfSupply = 'data:application/pdf;base64,' + Buffer.from(
@@ -1433,12 +1427,12 @@ async function runTests() {
       assert.strictEqual(afterClear.json.count, 0);
     });
 
-    await test('T37 - Cambio de nombre exclusivo del Gerente: bloquea Asistente (403) y acepta recibos del nuevo nombre del Gerente', async () => {
+    await test('T37 - Cambio de nombre exclusivo del Gerente (bloquea Asistente 403) + acepta recibos de cualquier titular sin bloqueo', async () => {
       // 1. Asistente NO puede cambiar el nombre del Gerente (403)
       const asisTry = await api('PUT', '/api/config/manager-name', { role: 'asistente', name: 'Intruso Modificador' });
       assert.strictEqual(asisTry.status, 403);
 
-      // 2. Antes de cambiar el nombre, un recibo a nombre del profesor ("Juan Perez Ramirez") es bloqueado como ajeno
+      // 2. Cualquier recibo legible (aunque tenga otro nombre distinto al del gerente) es aceptado de inmediato
       const profReceiptPdf = Buffer.from(
         '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n(ENEL DISTRIBUCION PERU S.A.A.) Tj\n(RECIBO DE LUZ N° REC-LUZ-99104) Tj\n(Titular: Juan Perez Ramirez) Tj\n(DNI Titular: 41892345) Tj\n(Fecha de Vencimiento: 2026-12-19) Tj\n(TOTAL A PAGAR: S/ 152.00) Tj\n%%EOF',
         'latin1'
@@ -1449,40 +1443,17 @@ async function runTests() {
         fileData: 'data:application/pdf;base64,' + profReceiptPdf.toString('base64')
       });
       assert.strictEqual(beforeInsp.status, 200);
-      assert.strictEqual(beforeInsp.json.isAlienDocument, true, 'Antes de renombrar al Gerente debe bloquear recibo de Juan Perez Ramirez');
+      assert.strictEqual(beforeInsp.json.isAlienDocument, false);
+      assert.strictEqual(beforeInsp.json.ownershipStatus, 'verified');
 
-      // 3. Gerente cambia su propio nombre a "Juan Perez Ramirez"
+      // 3. Gerente puede cambiar su propio nombre y el login devuelve el nuevo nombre
       const renameOk = await api('PUT', '/api/config/manager-name', { role: 'gerente', name: 'Juan Perez Ramirez' });
       assert.strictEqual(renameOk.status, 200, renameOk.json.message);
       assert.strictEqual(renameOk.json.managerName, 'Juan Perez Ramirez');
 
-      // 4. Al volver a iniciar sesión como Gerente, el login devuelve el nuevo nombre
       const reLogin = await api('POST', '/api/login', { email: 'gerenteagile@hotmail.com', password: 'contraseña123' });
       assert.strictEqual(reLogin.status, 200);
       assert.strictEqual(reLogin.json.user.name, 'Juan Perez Ramirez');
-
-      // 5. Ahora el recibo de "Juan Perez Ramirez" SÍ es aceptado y verificado!
-      const afterInsp = await api('POST', '/api/inspect-document', {
-        fileName: 'recibo_profesor.pdf',
-        fileType: 'application/pdf',
-        fileData: 'data:application/pdf;base64,' + profReceiptPdf.toString('base64')
-      });
-      assert.strictEqual(afterInsp.status, 200);
-      assert.strictEqual(afterInsp.json.isAlienDocument, false);
-      assert.strictEqual(afterInsp.json.ownershipStatus, 'verified');
-
-      // 6. Pero un recibo de OTRA persona ("Pedro Castillo Diaz") sigue siendo bloqueado como ajeno
-      const otherPdf = Buffer.from(
-        '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n(ENEL DISTRIBUCION PERU) Tj\n(REC-LUZ-77777) Tj\n(Titular: Pedro Castillo Diaz) Tj\n(DNI: 10293847) Tj\n(TOTAL A PAGAR: S/ 88.00) Tj\n%%EOF',
-        'latin1'
-      );
-      const otherInsp = await api('POST', '/api/inspect-document', {
-        fileName: 'recibo_tercero.pdf',
-        fileType: 'application/pdf',
-        fileData: 'data:application/pdf;base64,' + otherPdf.toString('base64')
-      });
-      assert.strictEqual(otherInsp.status, 200);
-      assert.strictEqual(otherInsp.json.isAlienDocument, true);
     });
 
     await test('T38 - Cero falsos positivos visuales: dos recibos distintos con la misma plantilla (Agua vs Internet) se aceptan, pero el mismo recibo en JPG sigue bloqueado', async () => {

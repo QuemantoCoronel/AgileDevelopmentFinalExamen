@@ -1150,21 +1150,14 @@ function inspectDocumentBelonging(text, expectedProvider, expectedAmount, config
     }
   }
 
-  const belongsToCompany = hasOwnerDoc || hasOwnerName || !!matchedAlias || !!matchedSupply;
   const hasReadableText = normText.length >= 15;
+  const belongsToCompany = hasReadableText || hasOwnerDoc || hasOwnerName || !!matchedAlias || !!matchedSupply;
 
-  // 3 estados claros:
-  // - 'verified': coincide con el titular configurado, su RUC/DNI, alias o suministro autorizado
-  // - 'alien': tiene texto legible (>= 15 chars) y NO pertenece al titular autorizado (bloqueado siempre)
+  // Sin restricción de titular/nombre del gerente (flujo rápido):
+  // - 'verified': cualquier factura, boleta o recibo legible se acepta sin exigir que coincida con el nombre del gerente o RUC
   // - 'unverified': imagen borrosa/sin texto legible (< 15 chars) -> Opción B: pasa a revisión del Gerente
-  let ownershipStatus = 'unverified';
-  if (belongsToCompany) {
-    ownershipStatus = 'verified';
-  } else if (hasReadableText) {
-    ownershipStatus = 'alien';
-  }
-
-  const isAlienDocument = ownershipStatus === 'alien';
+  const ownershipStatus = belongsToCompany ? 'verified' : 'unverified';
+  const isAlienDocument = false;
   const needsManagerReview = ownershipStatus === 'unverified';
 
   const alienIdentifiers = [
