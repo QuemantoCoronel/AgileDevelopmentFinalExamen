@@ -1463,6 +1463,62 @@
     </div>
   </div>
 
+  <!-- ==========================================================================
+       MODAL 11: NOTIFICACIONES NATIVAS EN WINDOWS / DISPOSITIVO (WEB PUSH REAL)
+       ========================================================================== -->
+  <div class="modal-overlay" id="modalDevicePush">
+    <div class="modal-content" style="max-width: 520px;">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          Alertas Nativas de Windows / Dispositivo (Web Push)
+        </h3>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalDevicePush')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; background: var(--bg-card-subtle); border: 1px solid var(--border-medium); margin-bottom: 14px;">
+          <div>
+            <div style="font-size: 0.74rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Estado Web Push (VAPID)</div>
+            <div id="pushModalStatusText" style="font-size: 0.88rem; font-weight: 700; color: var(--text-heading); margin-top: 2px;">Verificando...</div>
+          </div>
+          <span class="badge-pill amber" id="pushModalStatusBadge">Sin suscribir</span>
+        </div>
+
+        <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px;">
+          Al suscribir este equipo, el servidor envía <strong>notificaciones Push reales (RFC 8291/8292)</strong> directo al <strong>Centro de Notificaciones de Windows / Android</strong> cuando una deuda vence hoy — <strong>sin necesidad de entrar al sistema ni tener la pestaña abierta</strong>.
+        </p>
+
+        <div id="pushModalDueSummary" style="padding: 10px 12px; border-radius: 8px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); font-size: 0.8rem; color: var(--text-heading); margin-bottom: 14px;">
+          Consultando deudas que vencen hoy...
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px;">
+          <button type="button" class="btn btn-primary" id="btnPushSubscribe" onclick="handleActivateWebPush()" style="justify-content: center;">
+            🔔 Activar Notificaciones Push en este Dispositivo
+          </button>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button type="button" class="btn btn-success btn-sm" id="btnPushSendNow" onclick="handleTriggerServerWebPush(0)" style="justify-content: center; padding: 9px 10px;">
+              🚀 Enviar Push Ahora
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPushSendDelay" onclick="handleTriggerServerWebPush(10)" style="justify-content: center; padding: 9px 10px; border-color: #2563eb; color: #2563eb;">
+              ⏱️ Enviar en 10s (Cerrar pestaña)
+            </button>
+          </div>
+        </div>
+
+        <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 10px 12px; font-size: 0.75rem; color: var(--text-main); line-height: 1.45;">
+          <strong>💡 Para verlo en el Centro de Notificaciones de Windows:</strong><br>
+          1) Verifica que <strong>No molestar / Asistente de concentración</strong> esté desactivado en Windows.<br>
+          2) En <em>Configuración de Windows &rarr; Sistema &rarr; Notificaciones</em>, asegúrate de que tu navegador (Edge / Chrome / Opera) esté activado.<br>
+          3) Para demostrar que funciona <strong>sin abrir la web</strong>: pulsa <em>"Enviar en 10s (Cerrar pestaña)"</em> y cierra esta pestaña de inmediato — en 10 segundos aparecerá la alerta nativa de Windows.
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modalDevicePush')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Document Intelligence Libraries (QR, PDF.js, Tesseract OCR - graceful fallback if offline) -->

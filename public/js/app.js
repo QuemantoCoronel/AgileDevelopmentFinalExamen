@@ -4487,9 +4487,94 @@ async function handleClearAllData() {
 }
 
 // ==========================================================================
-// NOTIFICACIONES EN EL DISPOSITIVO (WEB NOTIFICATIONS API + SERVICE WORKER)
-// No requiere entrar al sistema ni abrir correo para alertar vencimientos de HOY
+// NOTIFICACIONES NATIVAS EN WINDOWS / DISPOSITIVO (WEB PUSH REAL VAPID + SW)
+// Funciona incluso con la pestaña cerrada sin entrar al sistema ni al correo
 // ==========================================================================
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function ensureWebPushSubscription(interactive = false) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return { ok: false, reason: 'unsupported' };
+  }
+
+  if (Notification.permission === 'denied') {
+    return { ok: false, reason: 'denied' };
+  }
+
+  if (Notification.permission !== 'granted') {
+    if (!interactive) return { ok: false, reason: 'default' };
+    const perm = await Notification.requestPermission();
+    updateDeviceNotifyButton();
+    if (perm !== 'granted') return { ok: false, reason: perm };
+  }
+
+  try {
+    let reg = state.swRegistration;
+    if (!reg) {
+      reg = await navigator.serviceWorker.register('/sw.js');
+      state.swRegistration = reg;
+    }
+    reg = await navigator.serviceWorker.ready;
+    state.swRegistration = reg;
+
+    const keyRes = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
+    const keyJson = await keyRes.json().catch(() => ({}));
+    if (!keyRes.ok || !keyJson.publicKey) {
+      return { ok: false, reason: 'no_vapid_key' };
+    }
+
+    const appServerKey = urlBase64ToUint8Array(keyJson.publicKey);
+    let sub = await reg.pushManager.getSubscription();
+
+    // Si ya existe una suscripción con otra llave VAPID (ej. reinicio de Render), renovarla
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const curKey = new Uint8Array(sub.options.applicationServerKey);
+      const same = curKey.length === appServerKey.length && curKey.every((b, i) => b === appServerKey[i]);
+      if (!same) {
+        try { await sub.unsubscribe(); } catch {}
+        sub = null;
+      }
+    }
+
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey
+      });
+    }
+
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscription: sub.toJSON(),
+        userRole: state.currentUser?.role || 'gerente'
+      })
+    });
+    const saveJson = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) {
+      return { ok: false, reason: saveJson.message || 'subscribe_failed' };
+    }
+
+    state.pushSubscribed = true;
+    state.pushSubscriberCount = saveJson.subscriberCount || 1;
+    updateDeviceNotifyButton();
+    return { ok: true, subscription: sub, subscriberCount: state.pushSubscriberCount };
+  } catch (err) {
+    console.warn('Web Push subscription error:', err);
+    return { ok: false, reason: err?.message || 'push_error' };
+  }
+}
+
 async function initDeviceNotifications() {
   if ('serviceWorker' in navigator) {
     try {
@@ -4499,6 +4584,9 @@ async function initDeviceNotifications() {
         try {
           await reg.periodicSync.register('paycontrol-due-check', { minInterval: 60 * 60 * 1000 });
         } catch {}
+      }
+      if ('Notification' in window && Notification.permission === 'granted') {
+        ensureWebPushSubscription(false).then(() => updateDeviceNotifyButton()).catch(() => {});
       }
     } catch (err) {
       console.warn('Service Worker registration skipped:', err);
@@ -4531,47 +4619,137 @@ function updateDeviceNotifyButton() {
       label.textContent = `🔔 ${state.dueTodayCount} vence${state.dueTodayCount > 1 ? 'n' : ''} HOY`;
     } else {
       btn.classList.add('btn-notify-active');
-      label.textContent = 'Alertas Activas ✓';
+      label.textContent = state.pushSubscribed ? 'Push Windows Activo ✓' : 'Alertas Activas ✓';
     }
   } else if (Notification.permission === 'denied') {
     label.textContent = 'Alertas Bloqueadas';
   } else {
     label.textContent = state.dueTodayCount > 0
       ? `Activar Alerta (${state.dueTodayCount} hoy)`
-      : 'Activar Alertas Dispositivo';
+      : 'Alertas Windows';
   }
 }
 
-async function handleDeviceNotifyClick() {
-  if (!('Notification' in window)) {
-    showToast('Este navegador no soporta notificaciones nativas del dispositivo.', 'error');
+async function refreshDevicePushModalUI() {
+  const statusText = document.getElementById('pushModalStatusText');
+  const statusBadge = document.getElementById('pushModalStatusBadge');
+  const dueBox = document.getElementById('pushModalDueSummary');
+  const btnSub = document.getElementById('btnPushSubscribe');
+
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+    if (statusText) statusText.textContent = 'Este navegador no soporta Web Push.';
+    if (statusBadge) { statusBadge.className = 'badge-pill red'; statusBadge.textContent = 'No soportado'; }
     return;
   }
 
-  if (Notification.permission === 'denied') {
-    showToast('Las notificaciones están bloqueadas en la configuración del navegador. Habilítalas en el candado de la barra de direcciones.', 'error');
-    return;
+  const perm = Notification.permission;
+  if (perm === 'denied') {
+    if (statusText) statusText.textContent = 'Permiso bloqueado en el navegador (habilítalo en el candado de la URL).';
+    if (statusBadge) { statusBadge.className = 'badge-pill red'; statusBadge.textContent = 'Bloqueado'; }
+  } else if (perm === 'granted' && state.pushSubscribed) {
+    if (statusText) statusText.textContent = 'Conectado al Centro de Notificaciones de Windows (funciona con la pestaña cerrada).';
+    if (statusBadge) { statusBadge.className = 'badge-pill green'; statusBadge.textContent = 'Push Activo ✓'; }
+    if (btnSub) btnSub.textContent = '🔄 Renovar Suscripción Push de este Dispositivo';
+  } else if (perm === 'granted') {
+    if (statusText) statusText.textContent = 'Permiso concedido — pulsa Activar para registrar este dispositivo en Web Push.';
+    if (statusBadge) { statusBadge.className = 'badge-pill amber'; statusBadge.textContent = 'Falta suscribir'; }
+    if (btnSub) btnSub.textContent = '🔔 Activar Notificaciones Push en este Dispositivo';
+  } else {
+    if (statusText) statusText.textContent = 'Aún no activado en este navegador.';
+    if (statusBadge) { statusBadge.className = 'badge-pill amber'; statusBadge.textContent = 'Inactivo'; }
+    if (btnSub) btnSub.textContent = '🔔 Activar Notificaciones Push en este Dispositivo';
   }
 
-  if (Notification.permission !== 'granted') {
-    const perm = await Notification.requestPermission();
+  try {
+    const res = await fetch('/api/debts/due-today', { cache: 'no-store' });
+    const json = await res.json().catch(() => ({}));
+    const list = Array.isArray(json.data) ? json.data : [];
+    state.dueTodayCount = list.length;
     updateDeviceNotifyButton();
-    if (perm !== 'granted') {
-      showToast('Permiso de notificaciones denegado por el usuario.', 'info');
+    if (dueBox) {
+      if (list.length > 0) {
+        const tot = list.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+        dueBox.innerHTML = `⚠️ <strong>${list.length} deuda(s) vencen HOY (${escapeHtml(json.today || '')})</strong> por un total de <strong>S/ ${formatMoney(tot)}</strong>: ${list.slice(0, 3).map(d => escapeHtml(d.provider)).join(', ')}.`;
+      } else {
+        dueBox.innerHTML = `✅ Hoy (${escapeHtml(json.today || '')}) no tienes deudas venciendo. Si haces una prueba, llegará una notificación nativa de confirmación a Windows.`;
+      }
+    }
+  } catch {}
+}
+
+async function handleDeviceNotifyClick() {
+  openModal('modalDevicePush');
+  if ('Notification' in window && Notification.permission === 'granted' && !state.pushSubscribed) {
+    await ensureWebPushSubscription(false);
+  }
+  await refreshDevicePushModalUI();
+}
+
+async function handleActivateWebPush() {
+  const btn = document.getElementById('btnPushSubscribe');
+  if (btn) { btn.disabled = true; btn.textContent = 'Activando Web Push en Windows...'; }
+  try {
+    const res = await ensureWebPushSubscription(true);
+    if (res.ok) {
+      showToast('¡Web Push activado! Tu PC ya recibirá notificaciones nativas en Windows incluso con la pestaña cerrada.', 'success');
+    } else if (res.reason === 'denied') {
+      showToast('Notificaciones bloqueadas: haz clic en el candado junto a la URL y permite Notificaciones.', 'error');
+    } else {
+      showToast(`No se pudo activar Web Push (${res.reason}). Asegúrate de usar HTTPS (Render) o localhost en Chrome/Edge/Opera.`, 'error');
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+    await refreshDevicePushModalUI();
+  }
+}
+
+async function handleTriggerServerWebPush(delaySeconds = 0) {
+  // Asegurar que el dispositivo esté suscrito primero
+  if (!state.pushSubscribed) {
+    const subRes = await ensureWebPushSubscription(true);
+    await refreshDevicePushModalUI();
+    if (!subRes.ok) {
+      showToast('Primero permite y activa las notificaciones Push en este navegador.', 'error');
       return;
     }
-    showToast('¡Notificaciones en el dispositivo activadas! Recibirás alertas cuando una deuda venza hoy.', 'success');
   }
 
-  // Verificar y disparar notificación inmediata de las deudas que vencen HOY
-  const fired = await checkAndTriggerDueTodayNotification(true);
-  if (!fired) {
-    await sendOsDeviceNotification(
-      'PayControl: Alertas de Dispositivo Activas',
-      'No tienes deudas pendientes que venzan hoy. Te notificaremos automáticamente en tu dispositivo apenas venza una deuda.',
-      'paycontrol-test-ok'
-    );
-    showToast('Sin deudas venciendo hoy. Se envió una notificación de prueba al dispositivo.', 'info');
+  const btnId = delaySeconds > 0 ? 'btnPushSendDelay' : 'btnPushSendNow';
+  const btn = document.getElementById(btnId);
+  const origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = delaySeconds > 0 ? 'Programando...' : 'Enviando Push...'; }
+
+  try {
+    const res = await fetch('/api/push/send-due-today', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: true, delaySeconds })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.success) {
+      if (json.scheduled) {
+        showToast(json.message, 'success');
+      } else if (json.sent > 0) {
+        showToast(`✅ ${json.message} Revisa tu Centro de Notificaciones de Windows.`, 'success');
+      } else {
+        // Respaldo local directo vía Service Worker si el Push Service del navegador rechazó la entrega
+        const fired = await checkAndTriggerDueTodayNotification(true);
+        if (!fired) {
+          await sendOsDeviceNotification(
+            '🔔 PayControl: Alerta de Windows',
+            'Notificación nativa emitida en tu dispositivo.',
+            `paycontrol-fallback-${Date.now()}`
+          );
+        }
+        showToast('Notificación enviada al dispositivo. Si no apareció en Windows, verifica "No molestar" en Windows.', 'info');
+      }
+    } else {
+      showToast(json.message || 'No se pudo enviar la notificación Push.', 'error');
+    }
+  } catch {
+    showToast('Error de red al solicitar envío Web Push.', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origText; }
   }
 }
 

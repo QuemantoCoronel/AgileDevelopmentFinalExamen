@@ -14,6 +14,7 @@ const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const DATA_FILE = path.join(__dirname, '..', 'data', 'debts.json');
 const CONFIG_FILE = path.join(__dirname, '..', 'data', 'config.json');
 const SECRETS_FILE = path.join(__dirname, '..', 'data', 'local-secrets.json');
+const PUSH_SUBS_FILE = path.join(__dirname, '..', 'data', 'push-subscriptions.json');
 
 function buildValidPdfBase64(tag) {
   const pdf = [
@@ -82,7 +83,9 @@ async function runTests() {
   const originalData = fs.existsSync(DATA_FILE) ? fs.readFileSync(DATA_FILE, 'utf8') : '[]';
   const originalConfig = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf8') : null;
   const originalSecrets = fs.existsSync(SECRETS_FILE) ? fs.readFileSync(SECRETS_FILE, 'utf8') : null;
+  const originalPushSubs = fs.existsSync(PUSH_SUBS_FILE) ? fs.readFileSync(PUSH_SUBS_FILE, 'utf8') : null;
   fs.writeFileSync(DATA_FILE, '[]\n', 'utf8');
+  if (fs.existsSync(PUSH_SUBS_FILE)) fs.unlinkSync(PUSH_SUBS_FILE);
 
   const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT: String(TEST_PORT) },
@@ -1529,6 +1532,56 @@ async function runTests() {
       assert.strictEqual(inspDupJpg.json.isDuplicate, true, 'El mismo recibo convertido a JPG sí debe bloquearse');
     });
 
+    await test('T39 - Web Push Nativo VAPID (notificaciones en Windows con pestaña cerrada): clave pública, suscripción, envío diferido, baja y SW', async () => {
+      // 1. Obtener clave pública VAPID (65 bytes sin comprimir P-256 en Base64URL)
+      const vapidRes = await api('GET', '/api/push/vapid-public-key');
+      assert.strictEqual(vapidRes.status, 200);
+      assert.strictEqual(vapidRes.json.success, true);
+      assert.ok(typeof vapidRes.json.publicKey === 'string' && vapidRes.json.publicKey.length >= 80, 'Clave pública VAPID inválida');
+      const pubBytes = Buffer.from(vapidRes.json.publicKey.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+      assert.strictEqual(pubBytes.length, 65, 'La clave pública VAPID P-256 debe medir exactamente 65 bytes');
+      assert.strictEqual(pubBytes[0], 0x04, 'La clave pública P-256 debe iniciar con prefijo uncompressed 0x04');
+
+      // 2. Rechazar suscripción inválida (HTTP no seguro o sin claves)
+      const badSub = await api('POST', '/api/push/subscribe', {
+        subscription: { endpoint: 'http://inseguro.test/push', keys: {} }
+      });
+      assert.strictEqual(badSub.status, 400);
+
+      // 3. Registrar suscripción HTTPS válida
+      const fakeEndpoint = 'https://wns2-bl2p.notify.windows.com/w/test-paycontrol-sub-01';
+      const fakeP256dh = Buffer.alloc(65, 0x04).toString('base64url');
+      const fakeAuth = Buffer.alloc(16, 0x11).toString('base64url');
+      const okSub = await api('POST', '/api/push/subscribe', {
+        role: 'gerente',
+        userName: 'Carlos Mendoza',
+        subscription: {
+          endpoint: fakeEndpoint,
+          keys: { p256dh: fakeP256dh, auth: fakeAuth }
+        }
+      });
+      assert.strictEqual(okSub.status, 201, okSub.json.message);
+      assert.strictEqual(okSub.json.subscriberCount, 1);
+
+      // 4. Programar envío Push diferido (para probar con pestaña cerrada) -> 200 scheduled: true
+      const schedPush = await api('POST', '/api/push/send-due-today', { delaySeconds: 30, force: true });
+      assert.strictEqual(schedPush.status, 200, schedPush.json.message);
+      assert.strictEqual(schedPush.json.scheduled, true);
+      assert.strictEqual(schedPush.json.delaySeconds, 30);
+
+      // 5. Eliminar suscripción -> 200 subscriberCount: 0
+      const unsub = await api('POST', '/api/push/unsubscribe', { endpoint: fakeEndpoint });
+      assert.strictEqual(unsub.status, 200);
+      assert.strictEqual(unsub.json.subscriberCount, 0);
+
+      // 6. Verificar Service Worker y Modal de Alertas Windows en frontend
+      const swText = await (await fetch(`${BASE_URL}/sw.js`)).text();
+      assert.ok(swText.includes("addEventListener('push'"), 'sw.js debe escuchar el evento push nativo');
+      assert.ok(swText.includes('showNotification'), 'sw.js debe invocar showNotification');
+      const htmlText = await (await fetch(`${BASE_URL}/`)).text();
+      assert.ok(htmlText.includes('modalDevicePush'), 'index.html debe incluir el modal de Alertas de Windows');
+    });
+
     const failed = results.filter(r => !r.ok);
     console.log(`\n========================================`);
     console.log(`Resultado: ${results.length - failed.length}/${results.length} pruebas aprobadas.`);
@@ -1567,6 +1620,11 @@ async function runTests() {
       fs.writeFileSync(SECRETS_FILE, originalSecrets, 'utf8');
     } else if (fs.existsSync(SECRETS_FILE)) {
       fs.unlinkSync(SECRETS_FILE);
+    }
+    if (originalPushSubs !== null) {
+      fs.writeFileSync(PUSH_SUBS_FILE, originalPushSubs, 'utf8');
+    } else if (fs.existsSync(PUSH_SUBS_FILE)) {
+      fs.unlinkSync(PUSH_SUBS_FILE);
     }
   }
 }

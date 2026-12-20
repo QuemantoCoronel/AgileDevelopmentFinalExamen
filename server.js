@@ -18,6 +18,10 @@ const {
   lookupMercadoPagoBin,
   createMercadoPagoDirectPayment
 } = require('./lib/mercadopago');
+const {
+  generateVapidKeys,
+  sendWebPushNotification
+} = require('./lib/webpush');
 
 function isValidLuhn(cardNumber) {
   const digits = String(cardNumber || '').replace(/\D/g, '');
@@ -192,6 +196,7 @@ const DATA_FILE = path.join(DATA_DIR, 'debts.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const SECRETS_FILE = path.join(DATA_DIR, 'local-secrets.json');
 const SENT_EMAILS_FILE = path.join(DATA_DIR, 'sent-emails.json');
+const PUSH_SUBS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const REPORTS_DIR = path.join(UPLOADS_DIR, 'reports');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -293,6 +298,139 @@ function writeLocalSecrets(secrets) {
     console.error('Error saving local secrets file:', err);
     return false;
   }
+}
+
+// ==========================================================================
+// WEB PUSH NATIVO (VAPID RFC 8292 + AES128GCM RFC 8291)
+// Permite enviar alertas nativas a Windows/Android incluso con la pestaña cerrada
+// ==========================================================================
+function getOrCreateVapidKeys() {
+  const envPub = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = String(process.env.VAPID_SUBJECT || 'mailto:gerenteagile@hotmail.com').trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv, subject };
+  }
+  const sec = readLocalSecrets();
+  if (sec.vapidPublicKey && sec.vapidPrivateKey) {
+    return { publicKey: sec.vapidPublicKey, privateKey: sec.vapidPrivateKey, subject };
+  }
+  const generated = generateVapidKeys();
+  sec.vapidPublicKey = generated.publicKey;
+  sec.vapidPrivateKey = generated.privateKey;
+  writeLocalSecrets(sec);
+  return { publicKey: generated.publicKey, privateKey: generated.privateKey, subject };
+}
+
+function readPushSubscriptions() {
+  try {
+    if (!fs.existsSync(PUSH_SUBS_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(PUSH_SUBS_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePushSubscriptions(subs) {
+  try {
+    fs.writeFileSync(PUSH_SUBS_FILE, JSON.stringify(subs, null, 2), 'utf8');
+    return true;
+  } catch (err) {
+    console.error('Error saving push subscriptions:', err);
+    return false;
+  }
+}
+
+async function dispatchDueTodayWebPush({ force = false, customTitle = null, customBody = null } = {}) {
+  const subs = readPushSubscriptions();
+  const debts = readDebts();
+  const { limaDate } = getSystemDateStrings();
+  const dueToday = debts.filter(d =>
+    d.status === 'Pendiente' &&
+    d.approvalStatus !== 'rejected' &&
+    d.dueDate === limaDate
+  );
+
+  if (subs.length === 0) {
+    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: 0, dueCount: dueToday.length, today: limaDate };
+  }
+
+  if (dueToday.length === 0 && !force && !customTitle) {
+    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: subs.length, dueCount: 0, today: limaDate };
+  }
+
+  const notifyKey = dueToday.length > 0
+    ? `${limaDate}:${dueToday.map(d => d.id).sort().join(',')}`
+    : `${limaDate}:test`;
+
+  const totalAmt = dueToday.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+  let title = customTitle;
+  let body = customBody;
+  if (!title) {
+    if (dueToday.length === 1) {
+      const d = dueToday[0];
+      title = `⚠️ PayControl: Deuda vence HOY (${d.provider})`;
+      body = `Importe: S/ ${Number(d.amount || 0).toFixed(2)} • Recibo: ${d.receiptCode || '-'} • Vence hoy ${limaDate}. Haz clic para gestionar.`;
+    } else if (dueToday.length > 1) {
+      const names = dueToday.slice(0, 3).map(d => d.provider).join(', ');
+      title = `⚠️ PayControl: ${dueToday.length} deudas vencen HOY (S/ ${totalAmt.toFixed(2)})`;
+      body = `${names}${dueToday.length > 3 ? '...' : ''} • Vencimiento hoy ${limaDate}. Haz clic para ver tus pagos pendientes.`;
+    } else {
+      title = '🔔 PayControl: Alertas de Windows Activas';
+      body = `No tienes deudas pendientes que venzan hoy (${limaDate}). Recibirás una notificación nativa de Windows automáticamente apenas venza una deuda.`;
+    }
+  }
+
+  const payload = {
+    title,
+    body,
+    url: '/',
+    today: limaDate,
+    count: dueToday.length,
+    tag: force ? `paycontrol-push-${Date.now()}` : `paycontrol-due-${limaDate}`
+  };
+
+  const vapid = getOrCreateVapidKeys();
+  let sent = 0;
+  let failed = 0;
+  let pruned = 0;
+  const surviving = [];
+
+  for (const sub of subs) {
+    if (!force && sub.lastNotifiedKey === notifyKey) {
+      surviving.push(sub);
+      continue;
+    }
+    try {
+      const res = await sendWebPushNotification(sub, payload, vapid, { ttl: 86400, urgency: 'high' });
+      if (res.ok) {
+        sent++;
+        surviving.push({ ...sub, lastNotifiedKey: notifyKey, lastSentAt: new Date().toISOString() });
+      } else if (res.expired) {
+        pruned++;
+      } else {
+        failed++;
+        surviving.push(sub);
+      }
+    } catch {
+      failed++;
+      surviving.push(sub);
+    }
+  }
+
+  if (sent > 0 || pruned > 0) {
+    writePushSubscriptions(surviving);
+  }
+
+  return {
+    sent,
+    failed,
+    pruned,
+    totalSubscribers: surviving.length,
+    dueCount: dueToday.length,
+    today: limaDate
+  };
 }
 
 function readConfig() {
@@ -2604,7 +2742,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       // =========================================================================
-      // NOTIFICACIONES DE DISPOSITIVO: DEUDAS QUE VENCEN HOY
+      // NOTIFICACIONES DE DISPOSITIVO: DEUDAS QUE VENCEN HOY + WEB PUSH (VAPID)
       // =========================================================================
       if (pathname === '/api/debts/due-today' && method === 'GET') {
         const debts = readDebts();
@@ -2619,6 +2757,96 @@ const server = http.createServer(async (req, res) => {
           today: limaDate,
           count: dueToday.length,
           data: dueToday
+        });
+      }
+
+      if (pathname === '/api/push/vapid-public-key' && method === 'GET') {
+        const vapid = getOrCreateVapidKeys();
+        const subs = readPushSubscriptions();
+        return sendJson(res, 200, {
+          success: true,
+          publicKey: vapid.publicKey,
+          subscriberCount: subs.length
+        });
+      }
+
+      if (pathname === '/api/push/subscribe' && method === 'POST') {
+        const body = await parseBody(req);
+        const sub = body.subscription || body;
+        if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || !sub.keys?.p256dh || !sub.keys?.auth) {
+          return sendJson(res, 400, {
+            success: false,
+            message: 'Suscripción Web Push inválida (se requiere endpoint HTTPS y llaves p256dh/auth).'
+          });
+        }
+        const subs = readPushSubscriptions();
+        const existingIdx = subs.findIndex(s => s.endpoint === sub.endpoint);
+        const record = {
+          endpoint: sub.endpoint,
+          keys: {
+            p256dh: String(sub.keys.p256dh),
+            auth: String(sub.keys.auth)
+          },
+          userRole: String(body.userRole || 'gerente').slice(0, 30),
+          createdAt: existingIdx >= 0 ? subs[existingIdx].createdAt : new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          lastNotifiedKey: existingIdx >= 0 ? (subs[existingIdx].lastNotifiedKey || '') : ''
+        };
+        if (existingIdx >= 0) {
+          subs[existingIdx] = record;
+        } else {
+          subs.push(record);
+        }
+        writePushSubscriptions(subs);
+        return sendJson(res, 201, {
+          success: true,
+          subscriberCount: subs.length,
+          message: 'Dispositivo suscrito a notificaciones Web Push nativas de Windows (funciona incluso con la pestaña cerrada).'
+        });
+      }
+
+      if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+        const body = await parseBody(req);
+        const endpoint = String(body.endpoint || '').trim();
+        if (!endpoint) {
+          return sendJson(res, 400, { success: false, message: 'endpoint requerido.' });
+        }
+        const subs = readPushSubscriptions().filter(s => s.endpoint !== endpoint);
+        writePushSubscriptions(subs);
+        return sendJson(res, 200, { success: true, subscriberCount: subs.length, message: 'Suscripción eliminada.' });
+      }
+
+      if (pathname === '/api/push/send-due-today' && method === 'POST') {
+        const body = await parseBody(req);
+        const delaySeconds = Math.min(60, Math.max(0, parseInt(body.delaySeconds || 0, 10) || 0));
+        const force = body.force !== false;
+        const subs = readPushSubscriptions();
+        if (subs.length === 0) {
+          return sendJson(res, 400, {
+            success: false,
+            message: 'No hay ningún dispositivo suscrito todavía. Primero activa "Alertas Dispositivo" para suscribir tu PC/Windows.'
+          });
+        }
+        if (delaySeconds > 0) {
+          const timer = setTimeout(() => {
+            dispatchDueTodayWebPush({ force: true }).catch(() => {});
+          }, delaySeconds * 1000);
+          if (typeof timer.unref === 'function') timer.unref();
+          return sendJson(res, 200, {
+            success: true,
+            scheduled: true,
+            delaySeconds,
+            subscriberCount: subs.length,
+            message: `Alerta Push programada en ${delaySeconds} segundos. ¡Cierra la pestaña o minimiza el navegador ahora y verás llegar la notificación nativa en Windows!`
+          });
+        }
+        const result = await dispatchDueTodayWebPush({ force });
+        return sendJson(res, 200, {
+          success: true,
+          ...result,
+          message: result.sent > 0
+            ? `Notificación Web Push enviada a ${result.sent} dispositivo(s) (${result.dueCount} deuda(s) vencen hoy).`
+            : `No se pudo entregar el Push (${result.failed} fallo(s), ${result.pruned} expirada(s)). Vuelve a activar las alertas.`
         });
       }
 
@@ -3023,6 +3251,7 @@ const server = http.createServer(async (req, res) => {
         });
 
         writeDebts(demoDebts);
+        dispatchDueTodayWebPush({ force: true }).catch(() => {});
         return sendJson(res, 200, {
           success: true,
           count: demoDebts.length,
@@ -3437,6 +3666,11 @@ const server = http.createServer(async (req, res) => {
 
         debts.push(newDebt);
         writeDebts(debts);
+
+        // Si la nueva deuda vence HOY, disparar Web Push nativo a todos los dispositivos Windows/Android suscritos
+        if (newDebt.dueDate === limaDate) {
+          dispatchDueTodayWebPush({ force: true }).catch(() => {});
+        }
 
         return sendJson(res, 201, {
           success: true,
@@ -4442,6 +4676,11 @@ function startServer(portToUse) {
     console.log(` Servidor activo en http://0.0.0.0:${portToUse}`);
     console.log(` Roles: Asistente & Gerente`);
     console.log(`====================================================`);
+    // Verificador automático en segundo plano (cada 60s) para empujar notificaciones Web Push a Windows/dispositivos
+    const pushInterval = setInterval(() => {
+      dispatchDueTodayWebPush({ force: false }).catch(() => {});
+    }, 60 * 1000);
+    if (typeof pushInterval.unref === 'function') pushInterval.unref();
   });
 }
 

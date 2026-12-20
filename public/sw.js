@@ -1,7 +1,7 @@
 /**
- * PayControl Enterprise - Service Worker
- * Permite notificaciones nativas en el dispositivo (Windows / Android / macOS)
- * para deudas que vencen el día actual sin necesidad de entrar al sistema ni al correo.
+ * PayControl Enterprise - Service Worker (Web Push VAPID RFC 8291/8292)
+ * Recibe notificaciones push del servidor y las muestra en el Centro de
+ * Notificaciones de Windows / Android / macOS incluso con la pestaña cerrada.
  */
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -35,6 +35,7 @@ async function checkAndNotifyDueToday(force = false) {
       tag: force ? `paycontrol-due-today-${Date.now()}` : `paycontrol-due-today-${json.today}`,
       renotify: true,
       requireInteraction: true,
+      silent: false,
       vibrate: [200, 100, 200],
       data: { url: '/', count: list.length, date: json.today }
     });
@@ -42,6 +43,42 @@ async function checkAndNotifyDueToday(force = false) {
     // Ignore transient offline errors
   }
 }
+
+// EVENTO WEB PUSH REAL DEL SERVIDOR (funciona con la pestaña cerrada)
+self.addEventListener('push', (event) => {
+  event.waitUntil((async () => {
+    let payload = null;
+    if (event.data) {
+      try {
+        payload = event.data.json();
+      } catch {
+        try {
+          payload = { title: 'PayControl Alerta', body: event.data.text() };
+        } catch {
+          payload = null;
+        }
+      }
+    }
+
+    if (payload && payload.title) {
+      await self.registration.showNotification(payload.title, {
+        body: payload.body || 'Tienes deudas pendientes que vencen hoy.',
+        icon: '/assets/logo.jpg',
+        badge: '/assets/logo.jpg',
+        tag: payload.tag || `paycontrol-push-${Date.now()}`,
+        renotify: true,
+        requireInteraction: true,
+        silent: false,
+        vibrate: [200, 100, 200],
+        data: { url: payload.url || '/', count: payload.count || 0, date: payload.today || '' }
+      });
+      return;
+    }
+
+    // Si el push llegó vacío, consultar las deudas que vencen hoy al servidor
+    await checkAndNotifyDueToday(true);
+  })());
+});
 
 self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'paycontrol-due-check') {
@@ -62,6 +99,7 @@ self.addEventListener('message', (event) => {
         tag: msg.tag || `paycontrol-${Date.now()}`,
         renotify: true,
         requireInteraction: true,
+        silent: false,
         vibrate: [200, 100, 200],
         data: { url: '/' }
       })
@@ -81,4 +119,3 @@ self.addEventListener('notificationclick', (event) => {
     })
   );
 });
-
