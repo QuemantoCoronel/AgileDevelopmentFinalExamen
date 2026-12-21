@@ -230,7 +230,9 @@ function showApp() {
   updateDateHelperTexts();
   loadCompanyConfig();
   loadData();
-  checkAndTriggerDueTodayNotification(false);
+  // Al entrar al sistema (Asistente o Gerente), SIEMPRE notificar deudas atrasadas, que vencen hoy y pendientes
+  state.lastNotifiedKey = '';
+  checkAndTriggerDueTodayNotification(true);
   handleMercadoPagoReturnParams();
 }
 
@@ -270,6 +272,7 @@ async function handleLoginSubmit(e) {
 function handleLogout() {
   sessionStorage.removeItem('paycontrol_user');
   state.currentUser = null;
+  state.lastNotifiedKey = '';
   document.getElementById('loginForm').reset();
   showLogin();
   showToast('Sesión cerrada correctamente.', 'info');
@@ -2763,7 +2766,7 @@ async function handleCreateDebt(e) {
       );
       closeModal('modalNewDebt');
       await loadData();
-      if (dueDate === getTodayStr()) {
+      if (dueDate <= getTodayStr()) {
         checkAndTriggerDueTodayNotification(true);
       }
     } else {
@@ -4740,9 +4743,21 @@ function updateDeviceNotifyButton() {
   }
 
   if (Notification.permission === 'granted') {
-    if (state.dueTodayCount > 0) {
+    const overdueCount = Number(state.overdueCount || 0);
+    const dueTodayCount = Number(state.dueTodayCount || 0);
+    const pendingCount = Number(state.pendingAlertCount || 0);
+    if (overdueCount > 0 && dueTodayCount > 0) {
       btn.classList.add('btn-notify-alert');
-      label.textContent = `🔔 ${state.dueTodayCount} vence${state.dueTodayCount > 1 ? 'n' : ''} HOY`;
+      label.textContent = `🚨 ${overdueCount} atrasada${overdueCount > 1 ? 's' : ''} • ${dueTodayCount} hoy`;
+    } else if (overdueCount > 0) {
+      btn.classList.add('btn-notify-alert');
+      label.textContent = `🚨 ${overdueCount} atrasada${overdueCount > 1 ? 's' : ''}`;
+    } else if (dueTodayCount > 0) {
+      btn.classList.add('btn-notify-alert');
+      label.textContent = `🔔 ${dueTodayCount} vence${dueTodayCount > 1 ? 'n' : ''} HOY`;
+    } else if (pendingCount > 0) {
+      btn.classList.add('btn-notify-active');
+      label.textContent = `📋 ${pendingCount} pendiente${pendingCount > 1 ? 's' : ''}`;
     } else {
       btn.classList.add('btn-notify-active');
       label.textContent = state.pushSubscribed ? 'Push Windows Activo ✓' : 'Alertas Activas ✓';
@@ -4750,8 +4765,9 @@ function updateDeviceNotifyButton() {
   } else if (Notification.permission === 'denied') {
     label.textContent = 'Alertas Bloqueadas';
   } else {
-    label.textContent = state.dueTodayCount > 0
-      ? `Activar Alerta (${state.dueTodayCount} hoy)`
+    const urgent = Number(state.overdueCount || 0) + Number(state.dueTodayCount || 0);
+    label.textContent = urgent > 0
+      ? `Activar Alerta (${urgent} urgente${urgent > 1 ? 's' : ''})`
       : 'Alertas Windows';
   }
 }
@@ -4789,15 +4805,31 @@ async function refreshDevicePushModalUI() {
   try {
     const res = await fetch('/api/debts/due-today', { cache: 'no-store' });
     const json = await res.json().catch(() => ({}));
-    const list = Array.isArray(json.data) ? json.data : [];
-    state.dueTodayCount = list.length;
+    const dueToday = Array.isArray(json.data) ? json.data : [];
+    const overdue = Array.isArray(json.overdue) ? json.overdue : [];
+    const allPending = Array.isArray(json.allPending) ? json.allPending : [...overdue, ...dueToday];
+    state.dueTodayCount = dueToday.length;
+    state.overdueCount = overdue.length;
+    state.pendingAlertCount = allPending.length;
     updateDeviceNotifyButton();
     if (dueBox) {
-      if (list.length > 0) {
-        const tot = list.reduce((a, d) => a + (Number(d.amount) || 0), 0);
-        dueBox.innerHTML = `⚠️ <strong>${list.length} deuda(s) vencen HOY (${escapeHtml(json.today || '')})</strong> por un total de <strong>S/ ${formatMoney(tot)}</strong>: ${list.slice(0, 3).map(d => escapeHtml(d.provider)).join(', ')}.`;
+      const parts = [];
+      if (overdue.length > 0) {
+        const totOv = overdue.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+        parts.push(`🚨 <strong>${overdue.length} atrasada(s)</strong> (S/ ${formatMoney(totOv)}): ${overdue.slice(0, 3).map(d => `${escapeHtml(d.provider)} [${escapeHtml(d.dueDate)}]`).join(', ')}`);
+      }
+      if (dueToday.length > 0) {
+        const totToday = dueToday.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+        parts.push(`⚠️ <strong>${dueToday.length} vence(n) HOY (${escapeHtml(json.today || '')})</strong> (S/ ${formatMoney(totToday)}): ${dueToday.slice(0, 3).map(d => escapeHtml(d.provider)).join(', ')}`);
+      }
+      const upcomingCount = Math.max(0, allPending.length - overdue.length - dueToday.length);
+      if (upcomingCount > 0) {
+        parts.push(`📋 <strong>${upcomingCount} pendiente(s) próxima(s)</strong> por pagar.`);
+      }
+      if (parts.length > 0) {
+        dueBox.innerHTML = parts.join('<br>');
       } else {
-        dueBox.innerHTML = `✅ Hoy (${escapeHtml(json.today || '')}) no tienes deudas venciendo. Si haces una prueba, llegará una notificación nativa de confirmación a Windows.`;
+        dueBox.innerHTML = `✅ Hoy (${escapeHtml(json.today || '')}) no tienes deudas atrasadas ni pendientes. Si haces una prueba, llegará una notificación nativa de confirmación a Windows.`;
       }
     }
   } catch {}
@@ -4881,34 +4913,68 @@ async function handleTriggerServerWebPush(delaySeconds = 0) {
 
 async function checkAndTriggerDueTodayNotification(forceNotify = false) {
   try {
-    const res = await fetch('/api/debts/due-today');
+    const res = await fetch('/api/debts/due-today', { cache: 'no-store' });
     if (!res.ok) return false;
     const json = await res.json();
-    const list = Array.isArray(json.data) ? json.data : [];
-    state.dueTodayCount = list.length;
+    const dueToday = Array.isArray(json.data) ? json.data : [];
+    const overdue = Array.isArray(json.overdue) ? json.overdue : [];
+    const allPending = Array.isArray(json.allPending) ? json.allPending : [...overdue, ...dueToday];
+    const urgent = [...overdue, ...dueToday];
+
+    state.dueTodayCount = dueToday.length;
+    state.overdueCount = overdue.length;
+    state.pendingAlertCount = allPending.length;
     updateDeviceNotifyButton();
 
-    if (list.length === 0) return false;
+    const targetList = urgent.length > 0 ? urgent : allPending;
+    if (targetList.length === 0) return false;
 
-    const notifyKey = `${json.today}:${list.map(d => d.id).sort().join(',')}`;
+    const notifyKey = `${json.today}:${targetList.map(d => d.id).sort().join(',')}`;
     if (!forceNotify && state.lastNotifiedKey === notifyKey) {
       return false;
     }
 
-    if ('Notification' in window && Notification.permission === 'granted') {
-      state.lastNotifiedKey = notifyKey;
-      const totalAmt = list.reduce((s, d) => s + (Number(d.amount) || 0), 0);
-      const title = list.length === 1
-        ? `⚠️ Deuda vence HOY: ${list[0].provider}`
-        : `⚠️ ${list.length} deudas vencen HOY (S/ ${formatMoney(totalAmt)})`;
-      const body = list.length === 1
-        ? `Importe: S/ ${formatMoney(list[0].amount)} — ${list[0].concept || 'Pago pendiente hoy'}`
-        : list.slice(0, 3).map(d => `• ${d.provider}: S/ ${formatMoney(d.amount)}`).join('\n');
+    const totalUrgent = urgent.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+    const totalPending = allPending.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+    let title = '';
+    let body = '';
 
-      await sendOsDeviceNotification(title, body, `paycontrol-due-${json.today}`);
+    if (overdue.length > 0 && dueToday.length > 0) {
+      title = `🚨 ${overdue.length} deuda(s) ATRASADA(S) y ${dueToday.length} vence(n) HOY`;
+      body = `Urgente: S/ ${formatMoney(totalUrgent)} — ${urgent.slice(0, 3).map(d => `${d.provider} (S/ ${formatMoney(d.amount)})`).join(' • ')}`;
+    } else if (overdue.length > 0) {
+      title = overdue.length === 1
+        ? `🚨 Deuda ATRASADA: ${overdue[0].provider}`
+        : `🚨 ${overdue.length} deudas ATRASADAS (S/ ${formatMoney(totalUrgent)})`;
+      body = overdue.length === 1
+        ? `Venció el ${overdue[0].dueDate} • S/ ${formatMoney(overdue[0].amount)} — ${overdue[0].concept || 'Pendiente de pago'}`
+        : overdue.slice(0, 3).map(d => `• ${d.provider} (venc. ${d.dueDate}): S/ ${formatMoney(d.amount)}`).join('\n');
+    } else if (dueToday.length > 0) {
+      title = dueToday.length === 1
+        ? `⚠️ Deuda vence HOY: ${dueToday[0].provider}`
+        : `⚠️ ${dueToday.length} deudas vencen HOY (S/ ${formatMoney(totalUrgent)})`;
+      body = dueToday.length === 1
+        ? `Importe: S/ ${formatMoney(dueToday[0].amount)} — ${dueToday[0].concept || 'Pago pendiente hoy'}`
+        : dueToday.slice(0, 3).map(d => `• ${d.provider}: S/ ${formatMoney(d.amount)}`).join('\n');
+    } else {
+      title = `📋 ${allPending.length} deuda(s) pendiente(s) por pagar`;
+      body = `Total pendiente: S/ ${formatMoney(totalPending)} — ${allPending.slice(0, 3).map(d => `${d.provider} (venc. ${d.dueDate})`).join(' • ')}`;
+    }
+
+    state.lastNotifiedKey = notifyKey;
+
+    // Mostrar siempre resumen visible al entrar (tanto Asistente como Gerente)
+    if (forceNotify) {
+      showToast(`${title}: ${body.replace(/\n/g, ' ')}`, overdue.length > 0 ? 'error' : 'info');
+    }
+
+    // Disparar notificación nativa de Windows si tiene permiso concedido (con tag único al entrar para que siempre aparezca en el Centro de Notificaciones)
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const notifTag = forceNotify ? `paycontrol-entry-${Date.now()}` : `paycontrol-due-${json.today}`;
+      await sendOsDeviceNotification(title, body, notifTag);
       return true;
     }
-    return false;
+    return true;
   } catch {
     return false;
   }

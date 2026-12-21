@@ -16,28 +16,48 @@ async function checkAndNotifyDueToday(force = false) {
     const res = await fetch('/api/debts/due-today', { cache: 'no-store' });
     if (!res.ok) return;
     const json = await res.json();
-    const list = Array.isArray(json.data) ? json.data : [];
-    if (list.length === 0) return;
+    const dueToday = Array.isArray(json.data) ? json.data : [];
+    const overdue = Array.isArray(json.overdue) ? json.overdue : [];
+    const allPending = Array.isArray(json.allPending) ? json.allPending : [...overdue, ...dueToday];
+    const urgent = [...overdue, ...dueToday];
+    if (urgent.length === 0 && (!force || allPending.length === 0)) return;
 
-    const total = list.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
-    const title = list.length === 1
-      ? `⚠️ PayControl: Deuda vence HOY (${list[0].provider})`
-      : `⚠️ PayControl: ${list.length} deudas vencen HOY`;
-
-    const body = list.length === 1
-      ? `Importe: S/ ${Number(list[0].amount).toFixed(2)} • Recibo: ${list[0].receiptCode || '-'} • Vence hoy ${json.today}.`
-      : `Total por vencer hoy (${json.today}): S/ ${total.toFixed(2)} (${list.map(d => d.provider).slice(0, 3).join(', ')}${list.length > 3 ? '...' : ''}).`;
+    const totalUrgent = urgent.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+    const totalPending = allPending.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+    let title = '';
+    let body = '';
+    if (overdue.length > 0 && dueToday.length > 0) {
+      title = `🚨 PayControl: ${overdue.length} atrasada(s) y ${dueToday.length} vence(n) HOY`;
+      body = `Urgente: S/ ${totalUrgent.toFixed(2)} (${urgent.map(d => d.provider).slice(0, 3).join(', ')}${urgent.length > 3 ? '...' : ''}).`;
+    } else if (overdue.length > 0) {
+      title = overdue.length === 1
+        ? `🚨 PayControl: Deuda ATRASADA (${overdue[0].provider})`
+        : `🚨 PayControl: ${overdue.length} deudas ATRASADAS`;
+      body = overdue.length === 1
+        ? `Venció el ${overdue[0].dueDate} • Importe: S/ ${Number(overdue[0].amount).toFixed(2)} • Recibo: ${overdue[0].receiptCode || '-'}.`
+        : `Total atrasado: S/ ${totalUrgent.toFixed(2)} (${overdue.map(d => d.provider).slice(0, 3).join(', ')}${overdue.length > 3 ? '...' : ''}).`;
+    } else if (dueToday.length > 0) {
+      title = dueToday.length === 1
+        ? `⚠️ PayControl: Deuda vence HOY (${dueToday[0].provider})`
+        : `⚠️ PayControl: ${dueToday.length} deudas vencen HOY`;
+      body = dueToday.length === 1
+        ? `Importe: S/ ${Number(dueToday[0].amount).toFixed(2)} • Recibo: ${dueToday[0].receiptCode || '-'} • Vence hoy ${json.today}.`
+        : `Total por vencer hoy (${json.today}): S/ ${totalUrgent.toFixed(2)} (${dueToday.map(d => d.provider).slice(0, 3).join(', ')}${dueToday.length > 3 ? '...' : ''}).`;
+    } else {
+      title = `📋 PayControl: ${allPending.length} deuda(s) pendiente(s) por pagar`;
+      body = `Total pendiente: S/ ${totalPending.toFixed(2)} (${allPending.map(d => d.provider).slice(0, 3).join(', ')}${allPending.length > 3 ? '...' : ''}).`;
+    }
 
     await self.registration.showNotification(title, {
       body,
       icon: '/assets/logo.jpg',
       badge: '/assets/logo.jpg',
-      tag: force ? `paycontrol-due-today-${Date.now()}` : `paycontrol-due-today-${json.today}`,
+      tag: force ? `paycontrol-due-${Date.now()}` : `paycontrol-due-${json.today}`,
       renotify: true,
       requireInteraction: true,
       silent: false,
       vibrate: [200, 100, 200],
-      data: { url: '/', count: list.length, date: json.today }
+      data: { url: '/', count: urgent.length || allPending.length, date: json.today }
     });
   } catch (err) {
     // Ignore transient offline errors

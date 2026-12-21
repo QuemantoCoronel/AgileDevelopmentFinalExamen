@@ -346,39 +346,56 @@ async function dispatchDueTodayWebPush({ force = false, customTitle = null, cust
   const subs = readPushSubscriptions();
   const debts = readDebts();
   const { limaDate } = getSystemDateStrings();
-  const dueToday = debts.filter(d =>
+  const allPending = debts.filter(d =>
     d.status === 'Pendiente' &&
-    d.approvalStatus !== 'rejected' &&
-    d.dueDate === limaDate
+    d.approvalStatus !== 'rejected'
   );
+  const overdue = allPending.filter(d => d.dueDate && d.dueDate < limaDate);
+  const dueToday = allPending.filter(d => d.dueDate === limaDate);
+  const urgent = [...overdue, ...dueToday];
 
   if (subs.length === 0) {
-    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: 0, dueCount: dueToday.length, today: limaDate };
+    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: 0, dueCount: dueToday.length, overdueCount: overdue.length, urgentCount: urgent.length, pendingCount: allPending.length, today: limaDate };
   }
 
-  if (dueToday.length === 0 && !force && !customTitle) {
-    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: subs.length, dueCount: 0, today: limaDate };
+  if (urgent.length === 0 && !force && !customTitle) {
+    return { sent: 0, failed: 0, pruned: 0, totalSubscribers: subs.length, dueCount: 0, overdueCount: 0, urgentCount: 0, pendingCount: allPending.length, today: limaDate };
   }
 
-  const notifyKey = dueToday.length > 0
-    ? `${limaDate}:${dueToday.map(d => d.id).sort().join(',')}`
+  const targetList = urgent.length > 0 ? urgent : allPending;
+  const notifyKey = targetList.length > 0
+    ? `${limaDate}:${targetList.map(d => d.id).sort().join(',')}`
     : `${limaDate}:test`;
 
-  const totalAmt = dueToday.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+  const totalUrgent = urgent.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+  const totalPending = allPending.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
   let title = customTitle;
   let body = customBody;
   if (!title) {
-    if (dueToday.length === 1) {
-      const d = dueToday[0];
-      title = `⚠️ PayControl: Deuda vence HOY (${d.provider})`;
-      body = `Importe: S/ ${Number(d.amount || 0).toFixed(2)} • Recibo: ${d.receiptCode || '-'} • Vence hoy ${limaDate}. Haz clic para gestionar.`;
-    } else if (dueToday.length > 1) {
-      const names = dueToday.slice(0, 3).map(d => d.provider).join(', ');
-      title = `⚠️ PayControl: ${dueToday.length} deudas vencen HOY (S/ ${totalAmt.toFixed(2)})`;
-      body = `${names}${dueToday.length > 3 ? '...' : ''} • Vencimiento hoy ${limaDate}. Haz clic para ver tus pagos pendientes.`;
+    if (overdue.length > 0 && dueToday.length > 0) {
+      title = `🚨 PayControl: ${overdue.length} atrasada(s) y ${dueToday.length} vence(n) HOY`;
+      const names = urgent.slice(0, 3).map(d => `${d.provider} (S/ ${Number(d.amount || 0).toFixed(2)})`).join(', ');
+      body = `Urgente por pagar: S/ ${totalUrgent.toFixed(2)} • ${names}${urgent.length > 3 ? '...' : ''}.`;
+    } else if (overdue.length > 0) {
+      title = overdue.length === 1
+        ? `🚨 PayControl: Deuda ATRASADA (${overdue[0].provider})`
+        : `🚨 PayControl: ${overdue.length} deudas ATRASADAS (S/ ${totalUrgent.toFixed(2)})`;
+      body = overdue.length === 1
+        ? `Venció el ${overdue[0].dueDate} • Importe: S/ ${Number(overdue[0].amount || 0).toFixed(2)} • Recibo: ${overdue[0].receiptCode || '-'}. Pendiente de pago.`
+        : `${overdue.slice(0, 3).map(d => `${d.provider} (venc. ${d.dueDate})`).join(', ')}${overdue.length > 3 ? '...' : ''}.`;
+    } else if (dueToday.length > 0) {
+      title = dueToday.length === 1
+        ? `⚠️ PayControl: Deuda vence HOY (${dueToday[0].provider})`
+        : `⚠️ PayControl: ${dueToday.length} deudas vencen HOY (S/ ${totalUrgent.toFixed(2)})`;
+      body = dueToday.length === 1
+        ? `Importe: S/ ${Number(dueToday[0].amount || 0).toFixed(2)} • Recibo: ${dueToday[0].receiptCode || '-'} • Vence hoy ${limaDate}.`
+        : `${dueToday.slice(0, 3).map(d => d.provider).join(', ')}${dueToday.length > 3 ? '...' : ''} • Vencimiento hoy ${limaDate}.`;
+    } else if (allPending.length > 0) {
+      title = `📋 PayControl: ${allPending.length} deuda(s) pendiente(s) por pagar`;
+      body = `Total pendiente: S/ ${totalPending.toFixed(2)} (${allPending.slice(0, 3).map(d => d.provider).join(', ')}).`;
     } else {
       title = '🔔 PayControl: Alertas de Windows Activas';
-      body = `No tienes deudas pendientes que venzan hoy (${limaDate}). Recibirás una notificación nativa de Windows automáticamente apenas venza una deuda.`;
+      body = `No tienes deudas pendientes ni atrasadas hoy (${limaDate}). Recibirás una notificación nativa de Windows automáticamente cuando venza una deuda.`;
     }
   }
 
@@ -387,7 +404,10 @@ async function dispatchDueTodayWebPush({ force = false, customTitle = null, cust
     body,
     url: '/',
     today: limaDate,
-    count: dueToday.length,
+    count: urgent.length,
+    dueCount: dueToday.length,
+    overdueCount: overdue.length,
+    pendingCount: allPending.length,
     tag: force ? `paycontrol-push-${Date.now()}` : `paycontrol-due-${limaDate}`
   };
 
@@ -429,6 +449,9 @@ async function dispatchDueTodayWebPush({ force = false, customTitle = null, cust
     pruned,
     totalSubscribers: surviving.length,
     dueCount: dueToday.length,
+    overdueCount: overdue.length,
+    urgentCount: urgent.length,
+    pendingCount: allPending.length,
     today: limaDate
   };
 }
@@ -2747,16 +2770,26 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/debts/due-today' && method === 'GET') {
         const debts = readDebts();
         const { limaDate } = getSystemDateStrings();
-        const dueToday = debts.filter(d =>
+        const allPending = debts.filter(d =>
           d.status === 'Pendiente' &&
-          d.approvalStatus !== 'rejected' &&
-          d.dueDate === limaDate
+          d.approvalStatus !== 'rejected'
         );
+        const dueToday = allPending.filter(d => d.dueDate === limaDate);
+        const overdue = allPending.filter(d => d.dueDate && d.dueDate < limaDate);
+        const upcoming = allPending.filter(d => d.dueDate && d.dueDate > limaDate);
+        const urgent = [...overdue, ...dueToday];
         return sendJson(res, 200, {
           success: true,
           today: limaDate,
           count: dueToday.length,
-          data: dueToday
+          data: dueToday,
+          overdueCount: overdue.length,
+          overdue,
+          urgentCount: urgent.length,
+          urgent,
+          upcomingCount: upcoming.length,
+          pendingCount: allPending.length,
+          allPending
         });
       }
 
@@ -3684,8 +3717,8 @@ const server = http.createServer(async (req, res) => {
         debts.push(newDebt);
         writeDebts(debts);
 
-        // Si la nueva deuda vence HOY, disparar Web Push nativo a todos los dispositivos Windows/Android suscritos
-        if (newDebt.dueDate === limaDate) {
+        // Si la nueva deuda vence HOY o ya está atrasada (<= hoy), disparar Web Push nativo a todos los dispositivos suscritos
+        if (newDebt.dueDate && newDebt.dueDate <= limaDate) {
           dispatchDueTodayWebPush({ force: true }).catch(() => {});
         }
 
