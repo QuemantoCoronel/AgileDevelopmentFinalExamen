@@ -205,19 +205,19 @@
          ========================================================================== -->
     <section class="admin-analytics-section" id="adminAnalyticsSection" style="display: none;">
       <div class="analytics-card">
-        <!-- NIVEL 1: Gráfico Dinámico de los Últimos 12 Meses -->
+        <!-- NIVEL 1: Gráfico Dinámico de los Últimos 12 Meses (Chart.js + Sumas Exactas) -->
         <div id="analyticsLevel1">
           <div class="analytics-header">
             <div>
               <h2 class="analytics-title">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                Gráfico Dinámico de Deudas — Últimos 12 Meses
+                Gráfico Dinámico de Deudas — Últimos 12 Meses (Nivel 1)
               </h2>
-              <p class="analytics-subtitle">Haz clic en cualquier barra mensual para abrir el detalle completo de ese mes (Segundo Nivel de Navegación).</p>
+              <p class="analytics-subtitle">Montos <strong>exactos sin redondeo</strong> por mes. Pasa el cursor para ver el desglose o <strong>haz clic en cualquier mes</strong> para entrar al Segundo Nivel de Navegación.</p>
             </div>
             <div class="analytics-totals-strip">
               <div class="analytics-mini-pill">
-                <span>Total 12 Meses</span>
+                <span>Total Exacto 12 Meses</span>
                 <strong id="yrTotalAmount">S/ 0.00</strong>
               </div>
               <div class="analytics-mini-pill paid">
@@ -228,41 +228,64 @@
                 <span>Pendiente</span>
                 <strong id="yrPendingAmount">S/ 0.00</strong>
               </div>
+              <div class="analytics-mini-pill overdue">
+                <span>Atrasado</span>
+                <strong id="yrOverdueAmount">S/ 0.00</strong>
+              </div>
             </div>
           </div>
 
-          <div class="yearly-chart-legend">
-            <span><i class="ych-dot paid"></i> Pagado</span>
-            <span><i class="ych-dot pending"></i> Pendiente</span>
-            <span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted);">👆 Clic en un mes para navegar al detalle</span>
+          <!-- Controles dinámicos del gráfico (Tipo + Filtros en vivo) -->
+          <div class="analytics-toolbar">
+            <div class="analytics-chart-type-group" role="group" aria-label="Tipo de gráfico">
+              <button type="button" class="btn btn-secondary btn-sm active" id="btnChartTypeStacked" onclick="setAnalyticsChartType('stacked')">📊 Apiladas</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnChartTypeBar" onclick="setAnalyticsChartType('bar')">📶 Total Mes</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnChartTypeLine" onclick="setAnalyticsChartType('line')">📈 Tendencia</button>
+            </div>
+            <div class="analytics-filters-group">
+              <select id="analyticsStatusFilter" class="form-select analytics-select" onchange="onAnalyticsFilterChange()" title="Filtrar por estado">
+                <option value="all">Estado: Todas las deudas</option>
+                <option value="pending">Estado: Solo Pendientes</option>
+                <option value="overdue">Estado: Solo Atrasadas</option>
+                <option value="paid">Estado: Solo Pagadas</option>
+              </select>
+              <select id="analyticsCategoryFilter" class="form-select analytics-select" onchange="onAnalyticsFilterChange()" title="Filtrar por categoría">
+                <option value="all">Categoría: Todas</option>
+              </select>
+            </div>
+            <span class="analytics-click-hint">👆 Haz clic en una barra o punto para abrir el Nivel 2</span>
           </div>
 
-          <div class="yearly-chart-container" id="yearlyChartContainer">
-            <!-- Populated dynamically via JS -->
+          <div class="analytics-canvas-wrap" id="yearlyChartCanvasWrap">
+            <canvas id="yearlyChartCanvas" aria-label="Gráfico dinámico de deudas de los últimos 12 meses"></canvas>
           </div>
+          <!-- Respaldo accesible si Chart.js no carga -->
+          <div class="yearly-chart-container" id="yearlyChartContainer" style="display: none;"></div>
         </div>
 
-        <!-- NIVEL 2: Drill-Down Detalle de Deudas del Mes Seleccionado -->
+        <!-- NIVEL 2: Segundo Nivel de Navegación — Gráficos Dinámicos + Detalle Exacto del Mes -->
         <div id="analyticsLevel2" style="display: none;">
           <div class="analytics-header" style="margin-bottom: 14px;">
             <div>
               <div class="analytics-breadcrumb">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="closeAnalyticsDrillDown()">
-                  &larr; Volver al Gráfico Anual (12 Meses)
+                  &larr; Volver al Nivel 1 (12 Meses)
                 </button>
-                <span style="color: var(--text-muted); font-size: 0.82rem;">Resumen 12 Meses &rsaquo; <strong id="drillMonthTitle" style="color: var(--text-heading);">-</strong></span>
+                <span style="color: var(--text-muted); font-size: 0.82rem;">Nivel 1: Últimos 12 Meses &rsaquo; <strong id="drillMonthTitle" style="color: var(--text-heading);">-</strong></span>
               </div>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDrillPrevMonth" onclick="navigateDrillMonth(-1)" title="Ver mes anterior">&lsaquo; Mes anterior</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDrillNextMonth" onclick="navigateDrillMonth(1)" title="Ver mes siguiente">Mes siguiente &rsaquo;</button>
               <button type="button" class="btn btn-primary btn-sm" id="btnDrillOpenReport" onclick="openMonthlyReportModal(state.drillMonth)">
                 📄 Reporte PDF / Enviar al Correo
               </button>
             </div>
           </div>
 
-          <div class="analytics-totals-strip" style="margin-bottom: 14px;">
+          <div class="analytics-totals-strip" style="margin-bottom: 16px;">
             <div class="analytics-mini-pill">
-              <span>Total del Mes</span>
+              <span>Total Exacto del Mes</span>
               <strong id="drillTotalAmount">S/ 0.00</strong>
             </div>
             <div class="analytics-mini-pill paid">
@@ -273,9 +296,38 @@
               <span>Pendiente</span>
               <strong id="drillPendingAmount">S/ 0.00</strong>
             </div>
+            <div class="analytics-mini-pill overdue">
+              <span>Atrasado</span>
+              <strong id="drillOverdueAmount">S/ 0.00</strong>
+            </div>
           </div>
 
-          <div class="table-wrapper" style="display: block; max-height: 360px; overflow-y: auto;">
+          <!-- Dos gráficos dinámicos interactivos del Nivel 2 -->
+          <div class="drill-charts-grid" id="drillChartsGrid">
+            <div class="drill-chart-panel">
+              <div class="drill-chart-panel-header">
+                <strong>📊 Desglose Exacto por Deuda / Proveedor</strong>
+                <span style="font-size: 0.72rem; color: var(--text-muted);">Clic en una barra para ver el expediente</span>
+              </div>
+              <div class="drill-canvas-wrap" id="drillBarCanvasWrap">
+                <canvas id="drillBarChartCanvas"></canvas>
+              </div>
+            </div>
+            <div class="drill-chart-panel">
+              <div class="drill-chart-panel-header">
+                <strong>🍩 Distribución del Mes</strong>
+                <div style="display: flex; gap: 4px;">
+                  <button type="button" class="btn btn-secondary btn-sm active" id="btnDrillDoughnutCat" onclick="setDrillDoughnutMode('category')" style="font-size: 0.7rem; padding: 3px 8px;">Por Categoría</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnDrillDoughnutStatus" onclick="setDrillDoughnutMode('status')" style="font-size: 0.7rem; padding: 3px 8px;">Por Estado</button>
+                </div>
+              </div>
+              <div class="drill-canvas-wrap" id="drillDoughnutCanvasWrap">
+                <canvas id="drillDoughnutChartCanvas"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrapper" style="display: block; max-height: 360px; overflow-y: auto; margin-top: 14px;">
             <table class="debts-table">
               <thead>
                 <tr>
@@ -283,12 +335,13 @@
                   <th>Recibo</th>
                   <th>Proveedor</th>
                   <th>Local / Categoría</th>
-                  <th style="text-align: right;">Importe</th>
+                  <th style="text-align: right;">Importe Exacto</th>
                   <th style="text-align: center;">Estado</th>
                   <th style="text-align: center;">Método / Comprobante</th>
                 </tr>
               </thead>
               <tbody id="analyticsMonthDetailBody"></tbody>
+              <tfoot id="analyticsMonthDetailFoot"></tfoot>
             </table>
           </div>
         </div>
@@ -1546,6 +1599,9 @@
 
   <!-- Mercado Pago Official JS SDK v2 (tokenización directa en el navegador, sin salir de la web) -->
   <script src="https://sdk.mercadopago.com/js/v2" defer></script>
+
+  <!-- Chart.js v4 para Gráficos Dinámicos del Administrador (Nivel 1 + Drill-Down Nivel 2) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
   <!-- Core App Logic -->
   <script src="js/app.js"></script>

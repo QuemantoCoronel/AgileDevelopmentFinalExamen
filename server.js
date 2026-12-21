@@ -2885,49 +2885,96 @@ const server = http.createServer(async (req, res) => {
 
       // =========================================================================
       // ANALÍTICA ANUAL (ÚLTIMOS 12 MESES) PARA GRÁFICO DINÁMICO DEL ADMINISTRADOR
+      // Sumas exactas en centavos (sin redondeo) + filtros dinámicos (estado/categoría)
       // =========================================================================
       if (pathname === '/api/analytics/yearly' && method === 'GET') {
-        const debts = readDebts().filter(d => d.status !== 'Rechazado');
+        const sumExactCents = (arr) => arr.reduce((acc, d) => acc + Math.round((Number(d.amount) || 0) * 100), 0);
+        const allValidDebts = readDebts().filter(d => d.status !== 'Rechazado');
         const { limaDate } = getSystemDateStrings();
         const endMonth = (query.endMonth && /^\d{4}-\d{2}$/.test(query.endMonth))
           ? query.endMonth
           : limaDate.substring(0, 7);
+        const statusFilter = String(query.status || 'all').toLowerCase();
+        const categoryFilter = String(query.category || 'all').trim();
 
         const [endY, endM] = endMonth.split('-').map(Number);
         const SHORT_MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
-        const months = [];
-
+        const windowMonths = [];
         for (let offset = -11; offset <= 0; offset++) {
           let y = endY;
           let m = endM + offset;
           while (m < 1) { m += 12; y--; }
           while (m > 12) { m -= 12; y++; }
-          const ym = `${y}-${String(m).padStart(2, '0')}`;
-          const mDebts = debts.filter(d => d.dueDate && d.dueDate.substring(0, 7) === ym);
-          const paidAmount = mDebts.filter(d => d.status === 'Pagado').reduce((s, d) => s + (Number(d.amount) || 0), 0);
-          const pendingAmount = mDebts.filter(d => d.status !== 'Pagado').reduce((s, d) => s + (Number(d.amount) || 0), 0);
-          months.push({
+          windowMonths.push({ y, m, ym: `${y}-${String(m).padStart(2, '0')}` });
+        }
+        const windowSet = new Set(windowMonths.map(x => x.ym));
+        const windowDebtsAll = allValidDebts.filter(d => d.dueDate && windowSet.has(d.dueDate.substring(0, 7)));
+        const categories = [...new Set(windowDebtsAll.map(d => d.category || 'Otros'))].sort((a, b) => a.localeCompare(b, 'es'));
+
+        const filteredDebts = windowDebtsAll.filter(d => {
+          if (categoryFilter && categoryFilter !== 'all' && (d.category || 'Otros') !== categoryFilter) {
+            return false;
+          }
+          if (statusFilter === 'paid') return d.status === 'Pagado';
+          if (statusFilter === 'pending') return d.status !== 'Pagado';
+          if (statusFilter === 'overdue') return d.status !== 'Pagado' && d.dueDate < limaDate;
+          return true;
+        });
+
+        let grandTotalCents = 0;
+        let grandPaidCents = 0;
+        let grandPendingCents = 0;
+        let grandOverdueCents = 0;
+        let grandCount = 0;
+
+        const months = windowMonths.map(({ y, m, ym }) => {
+          const mDebts = filteredDebts.filter(d => d.dueDate && d.dueDate.substring(0, 7) === ym);
+          const paidList = mDebts.filter(d => d.status === 'Pagado');
+          const pendingList = mDebts.filter(d => d.status !== 'Pagado');
+          const overdueList = pendingList.filter(d => d.dueDate < limaDate);
+          const onTimePendingList = pendingList.filter(d => d.dueDate >= limaDate);
+
+          const paidCents = sumExactCents(paidList);
+          const pendingCents = sumExactCents(pendingList);
+          const overdueCents = sumExactCents(overdueList);
+          const onTimePendingCents = sumExactCents(onTimePendingList);
+          const totalCents = paidCents + pendingCents;
+
+          grandTotalCents += totalCents;
+          grandPaidCents += paidCents;
+          grandPendingCents += pendingCents;
+          grandOverdueCents += overdueCents;
+          grandCount += mDebts.length;
+
+          return {
             month: ym,
             shortLabel: `${SHORT_MONTHS[m - 1]} ${String(y).slice(-2)}`,
             fullLabel: formatMonthLabel(ym),
-            totalAmount: Math.round((paidAmount + pendingAmount) * 100) / 100,
-            paidAmount: Math.round(paidAmount * 100) / 100,
-            pendingAmount: Math.round(pendingAmount * 100) / 100,
+            totalAmount: totalCents / 100,
+            paidAmount: paidCents / 100,
+            pendingAmount: pendingCents / 100,
+            overdueAmount: overdueCents / 100,
+            onTimePendingAmount: onTimePendingCents / 100,
             totalCount: mDebts.length,
-            paidCount: mDebts.filter(d => d.status === 'Pagado').length,
-            pendingCount: mDebts.filter(d => d.status !== 'Pagado').length
-          });
-        }
+            paidCount: paidList.length,
+            pendingCount: pendingList.length,
+            overdueCount: overdueList.length
+          };
+        });
 
-        const grandTotal = Math.round(months.reduce((s, x) => s + x.totalAmount, 0) * 100) / 100;
-        const grandPaid = Math.round(months.reduce((s, x) => s + x.paidAmount, 0) * 100) / 100;
-        const grandPending = Math.round(months.reduce((s, x) => s + x.pendingAmount, 0) * 100) / 100;
+        const grandTotal = grandTotalCents / 100;
+        const grandPaid = grandPaidCents / 100;
+        const grandPending = grandPendingCents / 100;
+        const grandOverdue = grandOverdueCents / 100;
         const maxMonthAmount = Math.max(1, ...months.map(x => x.totalAmount));
 
         return sendJson(res, 200, {
           success: true,
           endMonth,
-          summary: { grandTotal, grandPaid, grandPending, maxMonthAmount },
+          today: limaDate,
+          filters: { status: statusFilter, category: categoryFilter },
+          categories,
+          summary: { grandTotal, grandPaid, grandPending, grandOverdue, totalCount: grandCount, maxMonthAmount },
           months
         });
       }
@@ -2936,31 +2983,49 @@ const server = http.createServer(async (req, res) => {
       // REPORTE MENSUAL (ÚNICO LUGAR DONDE SE VEN DEUDAS PAGADAS + DESCARGA/ENVÍO PDF)
       // =========================================================================
       if (pathname === '/api/reports/monthly' && method === 'GET') {
+        const sumExactCents = (arr) => arr.reduce((acc, d) => acc + Math.round((Number(d.amount) || 0) * 100), 0);
         const debts = readDebts();
         const { limaDate } = getSystemDateStrings();
         const monthQuery = (query.month && /^\d{4}-\d{2}$/.test(query.month))
           ? query.month
           : limaDate.substring(0, 7);
+        const statusFilter = String(query.status || 'all').toLowerCase();
+        const categoryFilter = String(query.category || 'all').trim();
 
         const monthDebts = debts
-          .filter(d => d.status !== 'Rechazado' && d.dueDate && d.dueDate.substring(0, 7) === monthQuery)
+          .filter(d => {
+            if (d.status === 'Rechazado' || !d.dueDate || d.dueDate.substring(0, 7) !== monthQuery) return false;
+            if (categoryFilter && categoryFilter !== 'all' && (d.category || 'Otros') !== categoryFilter) return false;
+            if (statusFilter === 'paid') return d.status === 'Pagado';
+            if (statusFilter === 'pending') return d.status !== 'Pagado';
+            if (statusFilter === 'overdue') return d.status !== 'Pagado' && d.dueDate < limaDate;
+            return true;
+          })
           .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 
         const paidDebts = monthDebts.filter(d => d.status === 'Pagado');
         const pendingDebts = monthDebts.filter(d => d.status !== 'Pagado');
-        const totalPaid = Math.round(paidDebts.reduce((s, d) => s + (Number(d.amount) || 0), 0) * 100) / 100;
-        const totalPending = Math.round(pendingDebts.reduce((s, d) => s + (Number(d.amount) || 0), 0) * 100) / 100;
+        const overdueDebts = pendingDebts.filter(d => d.dueDate < limaDate);
+        const totalPaidCents = sumExactCents(paidDebts);
+        const totalPendingCents = sumExactCents(pendingDebts);
+        const totalOverdueCents = sumExactCents(overdueDebts);
+        const totalPaid = totalPaidCents / 100;
+        const totalPending = totalPendingCents / 100;
+        const totalOverdue = totalOverdueCents / 100;
 
         return sendJson(res, 200, {
           success: true,
+          today: limaDate,
           month: monthQuery,
           monthLabel: formatMonthLabel(monthQuery),
           summary: {
             totalPaid,
             totalPending,
-            totalMonth: Math.round((totalPaid + totalPending) * 100) / 100,
+            totalOverdue,
+            totalMonth: (totalPaidCents + totalPendingCents) / 100,
             paidCount: paidDebts.length,
             pendingCount: pendingDebts.length,
+            overdueCount: overdueDebts.length,
             totalCount: monthDebts.length
           },
           paidDebts,

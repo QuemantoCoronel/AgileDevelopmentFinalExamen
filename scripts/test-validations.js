@@ -1645,6 +1645,78 @@ async function runTests() {
       assert.ok(html.includes('btnToggleSkipReceipt') && html.includes('btnToggleSkipProof'));
     });
 
+    await test('T41 - Gráfico Dinámico Opción A (Chart.js Nivel 1 + Nivel 2): sumas exactas en centavos sin redondeo y filtros por estado/categoría', async () => {
+      await api('POST', '/api/debts/clear-all', {});
+      // Crear 3 deudas con decimales que normalmente sufren redondeo/floating-point: 10.10 + 20.20 + 30.33 = 60.63 exactos
+      const d1 = await api('POST', '/api/debts', {
+        provider: 'Exacto Uno SAC',
+        receiptCode: 'EXA-001',
+        category: 'Proveedores',
+        amount: 10.10,
+        dueDate: today,
+        locationId: 'loc-1',
+        skipReceipt: true,
+        receipts: []
+      });
+      const d2 = await api('POST', '/api/debts', {
+        provider: 'Exacto Dos SAC',
+        receiptCode: 'EXA-002',
+        category: 'Servicios Básicos',
+        amount: 20.20,
+        dueDate: today,
+        locationId: 'loc-1',
+        skipReceipt: true,
+        receipts: []
+      });
+      const d3 = await api('POST', '/api/debts', {
+        provider: 'Exacto Tres SAC',
+        receiptCode: 'EXA-003',
+        category: 'Proveedores',
+        amount: 30.33,
+        dueDate: today,
+        locationId: 'loc-1',
+        skipReceipt: true,
+        receipts: []
+      });
+      assert.strictEqual(d1.status, 201);
+      assert.strictEqual(d2.status, 201);
+      assert.strictEqual(d3.status, 201);
+
+      // Pagar d1 (10.10) en modo rápido
+      const p1 = await api('PUT', `/api/debts/${d1.json.data.id}/pay`, {
+        method: 'Transferencia',
+        paidDate: `${today}T19:00`,
+        skipProof: true,
+        proofFile: null
+      });
+      assert.strictEqual(p1.status, 200);
+
+      // Nivel 1: Suma exacta = 60.63, pagado = 10.10, pendiente = 50.53
+      const yrAll = await api('GET', `/api/analytics/yearly?endMonth=${currentMonth}`);
+      assert.strictEqual(yrAll.status, 200);
+      assert.strictEqual(yrAll.json.summary.grandTotal, 60.63);
+      assert.strictEqual(yrAll.json.summary.grandPaid, 10.10);
+      assert.strictEqual(yrAll.json.summary.grandPending, 50.53);
+      assert.ok(yrAll.json.categories.includes('Proveedores') && yrAll.json.categories.includes('Servicios Básicos'));
+
+      // Filtro por categoría Proveedores: 10.10 + 30.33 = 40.43 exactos
+      const yrProv = await api('GET', `/api/analytics/yearly?endMonth=${currentMonth}&category=Proveedores`);
+      assert.strictEqual(yrProv.status, 200);
+      assert.strictEqual(yrProv.json.summary.grandTotal, 40.43);
+
+      // Nivel 2 con filtro estado=pending: 20.20 + 30.33 = 50.53 exactos
+      const drillPend = await api('GET', `/api/reports/monthly?month=${currentMonth}&status=pending`);
+      assert.strictEqual(drillPend.status, 200);
+      assert.strictEqual(drillPend.json.summary.totalMonth, 50.53);
+      assert.strictEqual(drillPend.json.allDebts.length, 2);
+
+      // Verificar Chart.js + canvases Nivel 1/2 y cero abreviación "k" en app.js
+      const html = await (await fetch(`${BASE_URL}/`)).text();
+      assert.ok(html.includes('chart.umd.min.js') && html.includes('yearlyChartCanvas') && html.includes('drillBarChartCanvas') && html.includes('drillDoughnutChartCanvas'));
+      const appJs = await (await fetch(`${BASE_URL}/js/app.js`)).text();
+      assert.ok(!appJs.includes('.toFixed(1)}k'), 'No debe abreviar montos con "k" ni redondear');
+    });
+
     const failed = results.filter(r => !r.ok);
     console.log(`\n========================================`);
     console.log(`Resultado: ${results.length - failed.length}/${results.length} pruebas aprobadas.`);

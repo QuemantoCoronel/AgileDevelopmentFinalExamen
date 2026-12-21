@@ -5007,15 +5007,87 @@ async function sendOsDeviceNotification(title, body, tag) {
 }
 
 // ==========================================================================
-// ANALÍTICA ADMINISTRADOR: GRÁFICO DINÁMICO 12 MESES + NIVEL 2 DRILL-DOWN
+// ANALÍTICA ADMINISTRADOR: GRÁFICO DINÁMICO 12 MESES + NIVEL 2 DRILL-DOWN (Chart.js)
+// Montos 100% EXACTOS sin redondeo ni abreviaciones (siempre S/ X,XXX.XX)
 // ==========================================================================
+let yearlyChartInstance = null;
+let drillBarChartInstance = null;
+let drillDoughnutChartInstance = null;
+let analyticsChartType = 'stacked'; // 'stacked' | 'bar' | 'line'
+let drillDoughnutMode = 'category'; // 'category' | 'status'
+let currentDrillReportData = null;
+
+function sumExactMoney(list) {
+  return list.reduce((acc, item) => acc + Math.round((Number(item.amount) || 0) * 100), 0) / 100;
+}
+
+function setAnalyticsChartType(type) {
+  analyticsChartType = ['stacked', 'bar', 'line'].includes(type) ? type : 'stacked';
+  const map = {
+    stacked: 'btnChartTypeStacked',
+    bar: 'btnChartTypeBar',
+    line: 'btnChartTypeLine'
+  };
+  Object.entries(map).forEach(([k, id]) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle('active', k === analyticsChartType);
+  });
+  if (state.yearlyAnalytics) {
+    renderYearlyChart(state.yearlyAnalytics);
+  }
+}
+
+function onAnalyticsFilterChange() {
+  loadYearlyAnalytics();
+  if (state.drillMonth) {
+    openAnalyticsDrillDown(state.drillMonth);
+  }
+}
+
+function setDrillDoughnutMode(mode) {
+  drillDoughnutMode = mode === 'status' ? 'status' : 'category';
+  const btnCat = document.getElementById('btnDrillDoughnutCat');
+  const btnSt = document.getElementById('btnDrillDoughnutStatus');
+  if (btnCat) btnCat.classList.toggle('active', drillDoughnutMode === 'category');
+  if (btnSt) btnSt.classList.toggle('active', drillDoughnutMode === 'status');
+  if (currentDrillReportData) {
+    renderDrillDoughnutChart(currentDrillReportData);
+  }
+}
+
+function navigateDrillMonth(delta) {
+  if (!state.drillMonth || !state.yearlyAnalytics || !Array.isArray(state.yearlyAnalytics.months)) return;
+  const idx = state.yearlyAnalytics.months.findIndex(m => m.month === state.drillMonth);
+  if (idx === -1) return;
+  const nextIdx = idx + delta;
+  if (nextIdx >= 0 && nextIdx < state.yearlyAnalytics.months.length) {
+    openAnalyticsDrillDown(state.yearlyAnalytics.months[nextIdx].month);
+  }
+}
+
 async function loadYearlyAnalytics() {
   if (state.currentUser?.role !== 'gerente') return;
   try {
-    const res = await fetch('/api/analytics/yearly');
+    const statusVal = document.getElementById('analyticsStatusFilter')?.value || 'all';
+    const catVal = document.getElementById('analyticsCategoryFilter')?.value || 'all';
+    const params = new URLSearchParams();
+    if (statusVal && statusVal !== 'all') params.set('status', statusVal);
+    if (catVal && catVal !== 'all') params.set('category', catVal);
+    const qs = params.toString();
+    const res = await fetch(`/api/analytics/yearly${qs ? '?' + qs : ''}`, { cache: 'no-store' });
     if (!res.ok) return;
     const json = await res.json();
     state.yearlyAnalytics = json;
+
+    // Actualizar opciones del filtro de categorías conservando la selección actual
+    const catSel = document.getElementById('analyticsCategoryFilter');
+    if (catSel && Array.isArray(json.categories)) {
+      const prev = catSel.value || 'all';
+      catSel.innerHTML = '<option value="all">Categoría: Todas</option>' +
+        json.categories.map(c => `<option value="${escapeHtml(c)}">Categoría: ${escapeHtml(c)}</option>`).join('');
+      catSel.value = json.categories.includes(prev) ? prev : 'all';
+    }
+
     renderYearlyChart(json);
   } catch (err) {
     console.warn('Error loading yearly analytics:', err);
@@ -5023,31 +5095,222 @@ async function loadYearlyAnalytics() {
 }
 
 function renderYearlyChart(data) {
-  const container = document.getElementById('yearlyChartContainer');
-  if (!container || !data || !Array.isArray(data.months)) return;
+  if (!data || !Array.isArray(data.months)) return;
 
   const s = data.summary || {};
   const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
   setTxt('yrTotalAmount', `S/ ${formatMoney(s.grandTotal || 0)}`);
   setTxt('yrPaidAmount', `S/ ${formatMoney(s.grandPaid || 0)}`);
   setTxt('yrPendingAmount', `S/ ${formatMoney(s.grandPending || 0)}`);
+  setTxt('yrOverdueAmount', `S/ ${formatMoney(s.grandOverdue || 0)}`);
+
+  const canvas = document.getElementById('yearlyChartCanvas');
+  const canvasWrap = document.getElementById('yearlyChartCanvasWrap');
+  const fallbackContainer = document.getElementById('yearlyChartContainer');
+
+  // Si Chart.js está disponible, renderizar gráfico interactivo profesional con sumas exactas
+  if (canvas && typeof Chart !== 'undefined') {
+    if (canvasWrap) canvasWrap.style.display = 'block';
+    if (fallbackContainer) fallbackContainer.style.display = 'none';
+
+    if (yearlyChartInstance) {
+      yearlyChartInstance.destroy();
+      yearlyChartInstance = null;
+    }
+
+    const months = data.months;
+    const labels = months.map(m => m.shortLabel);
+    const currentYm = getTodayStr().slice(0, 7);
+
+    let chartType = 'bar';
+    let datasets = [];
+    let isStacked = false;
+
+    if (analyticsChartType === 'line') {
+      chartType = 'line';
+      datasets = [{
+        label: 'Total Exacto de Deudas (S/)',
+        data: months.map(m => m.totalAmount),
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37, 99, 235, 0.14)',
+        borderWidth: 3,
+        pointRadius: 6,
+        pointHoverRadius: 8,
+        pointBackgroundColor: months.map(m => m.month === currentYm ? '#1d4ed8' : '#3b82f6'),
+        pointBorderColor: '#ffffff',
+        pointBorderWidth: 2,
+        fill: true,
+        tension: 0.25
+      }];
+    } else if (analyticsChartType === 'bar') {
+      chartType = 'bar';
+      datasets = [{
+        label: 'Total Exacto de Deudas (S/)',
+        data: months.map(m => m.totalAmount),
+        backgroundColor: months.map(m => m.month === currentYm ? 'rgba(37, 99, 235, 0.92)' : 'rgba(59, 130, 246, 0.78)'),
+        hoverBackgroundColor: '#1d4ed8',
+        borderRadius: 6,
+        maxBarThickness: 44
+      }];
+    } else {
+      chartType = 'bar';
+      isStacked = true;
+      datasets = [
+        {
+          label: 'Pagado (S/)',
+          data: months.map(m => m.paidAmount),
+          backgroundColor: 'rgba(16, 185, 129, 0.85)',
+          hoverBackgroundColor: '#059669',
+          borderRadius: 4,
+          maxBarThickness: 44
+        },
+        {
+          label: 'Pendiente vigente (S/)',
+          data: months.map(m => (m.onTimePendingAmount !== undefined ? m.onTimePendingAmount : Math.max(0, (Math.round(m.pendingAmount * 100) - Math.round((m.overdueAmount || 0) * 100)) / 100))),
+          backgroundColor: 'rgba(245, 158, 11, 0.85)',
+          hoverBackgroundColor: '#d97706',
+          borderRadius: 4,
+          maxBarThickness: 44
+        },
+        {
+          label: 'Atrasado (S/)',
+          data: months.map(m => m.overdueAmount || 0),
+          backgroundColor: 'rgba(239, 68, 68, 0.88)',
+          hoverBackgroundColor: '#dc2626',
+          borderRadius: 4,
+          maxBarThickness: 44
+        }
+      ];
+    }
+
+    // Plugin propio para dibujar el TOTAL EXACTO (sin redondeo ni "k") arriba de cada mes
+    const yearlyExactTotalsPlugin = {
+      id: 'yearlyExactTotalsPlugin',
+      afterDatasetsDraw(chart) {
+        const { ctx, scales } = chart;
+        if (!scales || !scales.x || !scales.y) return;
+        ctx.save();
+        ctx.font = '700 10.5px "Plus Jakarta Sans", Inter, sans-serif';
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+
+        months.forEach((m, idx) => {
+          if (m.totalAmount <= 0) return;
+          const x = scales.x.getPixelForValue(idx);
+          const y = scales.y.getPixelForValue(m.totalAmount) - 6;
+          const exactLabel = `S/ ${formatMoney(m.totalAmount)}`;
+          ctx.fillText(exactLabel, x, Math.max(14, y));
+        });
+        ctx.restore();
+      }
+    };
+
+    const maxMonthVal = Math.max(10, ...months.map(m => m.totalAmount));
+    yearlyChartInstance = new Chart(canvas.getContext('2d'), {
+      type: chartType,
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { top: 26, right: 12, left: 4, bottom: 0 } },
+        interaction: { mode: 'index', intersect: false },
+        onHover: (event, elements) => {
+          if (event?.native?.target) {
+            event.native.target.style.cursor = elements.length > 0 ? 'pointer' : 'default';
+          }
+        },
+        onClick: (_event, elements) => {
+          if (elements && elements.length > 0) {
+            const idx = elements[0].index;
+            if (months[idx]) {
+              openAnalyticsDrillDown(months[idx].month);
+            }
+          }
+        },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              usePointStyle: true,
+              boxWidth: 9,
+              padding: 14,
+              color: '#334155',
+              font: { family: '"Plus Jakarta Sans", Inter, sans-serif', size: 12, weight: '600' }
+            }
+          },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            titleColor: '#ffffff',
+            bodyColor: '#e2e8f0',
+            borderColor: 'rgba(148, 163, 184, 0.35)',
+            borderWidth: 1,
+            padding: 12,
+            cornerRadius: 8,
+            callbacks: {
+              title: (items) => {
+                const m = months[items[0].dataIndex];
+                return m ? `${m.fullLabel} (${m.totalCount} ${m.totalCount === 1 ? 'deuda' : 'deudas'})` : '';
+              },
+              label: (ctx) => `${ctx.dataset.label.replace(' (S/)', '')}: S/ ${formatMoney(ctx.parsed.y || 0)}`,
+              afterBody: (items) => {
+                const m = months[items[0].dataIndex];
+                if (!m) return [];
+                return [
+                  '────────────────────────',
+                  `TOTAL EXACTO: S/ ${formatMoney(m.totalAmount)}`,
+                  `Pagado: S/ ${formatMoney(m.paidAmount)} (${m.paidCount})`,
+                  `Pendiente: S/ ${formatMoney(m.pendingAmount)} (${m.pendingCount})`,
+                  ...(m.overdueCount > 0 ? [`Atrasado: S/ ${formatMoney(m.overdueAmount)} (${m.overdueCount})`] : []),
+                  '👆 Clic para ver Nivel 2 (Detalle del mes)'
+                ];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            stacked: isStacked,
+            grid: { display: false },
+            ticks: {
+              color: '#334155',
+              font: { family: '"Plus Jakarta Sans", Inter, sans-serif', size: 11.5, weight: '700' }
+            }
+          },
+          y: {
+            stacked: isStacked,
+            beginAtZero: true,
+            suggestedMax: maxMonthVal * 1.18,
+            grid: { color: 'rgba(148, 163, 184, 0.22)' },
+            ticks: {
+              color: '#475569',
+              font: { family: '"Plus Jakarta Sans", Inter, sans-serif', size: 11 },
+              callback: (val) => `S/ ${formatMoney(val)}`
+            }
+          }
+        }
+      },
+      plugins: [yearlyExactTotalsPlugin]
+    });
+    return;
+  }
+
+  // Fallback HTML (solo si no hay internet y no cargó Chart.js) — también con monto EXACTO sin redondeo
+  if (canvasWrap) canvasWrap.style.display = 'none';
+  if (!fallbackContainer) return;
+  fallbackContainer.style.display = 'grid';
 
   const maxVal = Math.max(1, Number(s.maxMonthAmount) || 1);
   const currentYm = getTodayStr().slice(0, 7);
-
-  container.innerHTML = data.months.map(m => {
+  fallbackContainer.innerHTML = data.months.map(m => {
     const paidPct = Math.round((m.paidAmount / maxVal) * 100);
     const pendingPct = Math.round((m.pendingAmount / maxVal) * 100);
-    const totalCompact = m.totalAmount >= 1000
-      ? `S/ ${(m.totalAmount / 1000).toFixed(1)}k`
-      : (m.totalAmount > 0 ? `S/ ${Math.round(m.totalAmount)}` : 'S/ 0');
     const isCur = m.month === currentYm;
-
     return `
       <div class="ych-col ${isCur ? 'is-current-month' : ''}"
            onclick="openAnalyticsDrillDown('${m.month}')"
-           title="${escapeHtml(m.fullLabel)} — Total: S/ ${formatMoney(m.totalAmount)} | Pagado: S/ ${formatMoney(m.paidAmount)} | Pendiente: S/ ${formatMoney(m.pendingAmount)} (${m.totalCount} deudas). Clic para ver Nivel 2.">
-        <span class="ych-amount-top">${totalCompact}</span>
+           title="${escapeHtml(m.fullLabel)} — Total Exacto: S/ ${formatMoney(m.totalAmount)} | Pagado: S/ ${formatMoney(m.paidAmount)} | Pendiente: S/ ${formatMoney(m.pendingAmount)}">
+        <span class="ych-amount-top">S/ ${formatMoney(m.totalAmount)}</span>
         <div class="ych-bar-wrap">
           ${pendingPct > 0 ? `<div class="ych-bar-pending" style="height: ${Math.max(4, pendingPct)}%;"></div>` : ''}
           ${paidPct > 0 ? `<div class="ych-bar-paid" style="height: ${Math.max(4, paidPct)}%;"></div>` : ''}
@@ -5059,6 +5322,232 @@ function renderYearlyChart(data) {
   }).join('');
 }
 
+function renderDrillDownCharts(json) {
+  currentDrillReportData = json;
+  const list = Array.isArray(json.allDebts) ? json.allDebts : [];
+  const todayStr = json.today || getTodayStr();
+  const grid = document.getElementById('drillChartsGrid');
+  if (grid) {
+    grid.style.display = list.length > 0 ? 'grid' : 'none';
+  }
+  if (list.length === 0 || typeof Chart === 'undefined') {
+    if (drillBarChartInstance) { drillBarChartInstance.destroy(); drillBarChartInstance = null; }
+    if (drillDoughnutChartInstance) { drillDoughnutChartInstance.destroy(); drillDoughnutChartInstance = null; }
+    return;
+  }
+
+  // 1. Gráfico de Barras Horizontales por Deuda / Proveedor (con monto EXACTO sin redondeo)
+  const barCanvas = document.getElementById('drillBarChartCanvas');
+  const barWrap = document.getElementById('drillBarCanvasWrap');
+  if (barCanvas) {
+    if (drillBarChartInstance) {
+      drillBarChartInstance.destroy();
+      drillBarChartInstance = null;
+    }
+    const sorted = [...list].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+    if (barWrap) {
+      barWrap.style.height = `${Math.max(250, Math.min(460, sorted.length * 42 + 70))}px`;
+    }
+    const labels = sorted.map(d => {
+      const name = String(d.provider || 'Sin proveedor');
+      const shortName = name.length > 24 ? `${name.slice(0, 22)}…` : name;
+      return `${shortName} (${d.receiptCode || d.id})`;
+    });
+    const values = sorted.map(d => Math.round((Number(d.amount) || 0) * 100) / 100);
+    const colors = sorted.map(d => {
+      if (d.status === 'Pagado') return 'rgba(16, 185, 129, 0.86)';
+      if (d.dueDate && d.dueDate < todayStr) return 'rgba(239, 68, 68, 0.88)';
+      return 'rgba(245, 158, 11, 0.88)';
+    });
+
+    const horizontalExactPlugin = {
+      id: 'horizontalExactPlugin',
+      afterDatasetsDraw(chart) {
+        const { ctx, data: cData } = chart;
+        const meta = chart.getDatasetMeta(0);
+        if (!meta || !meta.data) return;
+        ctx.save();
+        ctx.font = '700 11px "Plus Jakarta Sans", Inter, sans-serif';
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        meta.data.forEach((bar, idx) => {
+          const val = cData.datasets[0].data[idx];
+          ctx.fillText(`S/ ${formatMoney(val)}`, bar.x + 6, bar.y);
+        });
+        ctx.restore();
+      }
+    };
+
+    const maxDebtVal = Math.max(10, ...values);
+    drillBarChartInstance = new Chart(barCanvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Importe Exacto (S/)',
+          data: values,
+          backgroundColor: colors,
+          borderRadius: 5,
+          maxBarThickness: 28
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { right: 86, top: 4, bottom: 4 } },
+        onHover: (event, elements) => {
+          if (event?.native?.target) {
+            event.native.target.style.cursor = elements.length > 0 ? 'pointer' : 'default';
+          }
+        },
+        onClick: (_event, elements) => {
+          if (elements && elements.length > 0) {
+            const debt = sorted[elements[0].index];
+            if (debt) openDualDocumentViewer(debt.id);
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            padding: 11,
+            cornerRadius: 8,
+            callbacks: {
+              title: (items) => sorted[items[0].dataIndex]?.provider || '',
+              label: (ctx) => {
+                const d = sorted[ctx.dataIndex];
+                const st = d.status === 'Pagado' ? 'PAGADO' : (d.dueDate < todayStr ? 'ATRASADO' : 'PENDIENTE');
+                return [
+                  `Importe Exacto: S/ ${formatMoney(d.amount)}`,
+                  `Estado: ${st}`,
+                  `Vencimiento: ${formatDate(d.dueDate)}`,
+                  `Categoría: ${d.category || 'Otros'}`,
+                  `Recibo: ${d.receiptCode || d.id}`,
+                  '👆 Clic para ver el expediente'
+                ];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            suggestedMax: maxDebtVal * 1.15,
+            grid: { color: 'rgba(148, 163, 184, 0.2)' },
+            ticks: {
+              color: '#475569',
+              font: { size: 10.5 },
+              callback: (v) => `S/ ${formatMoney(v)}`
+            }
+          },
+          y: {
+            grid: { display: false },
+            ticks: {
+              color: '#1e293b',
+              font: { family: '"Plus Jakarta Sans", Inter, sans-serif', size: 11, weight: '600' }
+            }
+          }
+        }
+      },
+      plugins: [horizontalExactPlugin]
+    });
+  }
+
+  // 2. Gráfico Dona del Nivel 2 (Por Categoría o Por Estado)
+  renderDrillDoughnutChart(json);
+}
+
+function renderDrillDoughnutChart(json) {
+  const canvas = document.getElementById('drillDoughnutChartCanvas');
+  if (!canvas || typeof Chart === 'undefined') return;
+
+  if (drillDoughnutChartInstance) {
+    drillDoughnutChartInstance.destroy();
+    drillDoughnutChartInstance = null;
+  }
+
+  const list = Array.isArray(json.allDebts) ? json.allDebts : [];
+  if (list.length === 0) return;
+
+  const todayStr = json.today || getTodayStr();
+  let labels = [];
+  let values = [];
+  let colors = [];
+
+  if (drillDoughnutMode === 'status') {
+    const paidCents = list.filter(d => d.status === 'Pagado').reduce((a, d) => a + Math.round((Number(d.amount) || 0) * 100), 0);
+    const overdueCents = list.filter(d => d.status !== 'Pagado' && d.dueDate < todayStr).reduce((a, d) => a + Math.round((Number(d.amount) || 0) * 100), 0);
+    const pendingCents = list.filter(d => d.status !== 'Pagado' && d.dueDate >= todayStr).reduce((a, d) => a + Math.round((Number(d.amount) || 0) * 100), 0);
+    const entries = [
+      { label: 'Pagado', cents: paidCents, color: '#10b981' },
+      { label: 'Pendiente vigente', cents: pendingCents, color: '#f59e0b' },
+      { label: 'Atrasado', cents: overdueCents, color: '#ef4444' }
+    ].filter(x => x.cents > 0);
+    labels = entries.map(x => `${x.label} (S/ ${formatMoney(x.cents / 100)})`);
+    values = entries.map(x => x.cents / 100);
+    colors = entries.map(x => x.color);
+  } else {
+    const catMap = new Map();
+    list.forEach(d => {
+      const cat = d.category || 'Otros';
+      const cents = Math.round((Number(d.amount) || 0) * 100);
+      catMap.set(cat, (catMap.get(cat) || 0) + cents);
+    });
+    const palette = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#14b8a6'];
+    const entries = [...catMap.entries()].sort((a, b) => b[1] - a[1]);
+    labels = entries.map(([cat, cents]) => `${cat} (S/ ${formatMoney(cents / 100)})`);
+    values = entries.map(([, cents]) => cents / 100);
+    colors = entries.map((_, i) => palette[i % palette.length]);
+  }
+
+  const totalExact = values.reduce((a, v) => a + Math.round(v * 100), 0) / 100;
+
+  drillDoughnutChartInstance = new Chart(canvas.getContext('2d'), {
+    type: 'doughnut',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        backgroundColor: colors,
+        borderColor: '#ffffff',
+        borderWidth: 2,
+        hoverOffset: 8
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '56%',
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: {
+            usePointStyle: true,
+            boxWidth: 9,
+            padding: 10,
+            color: '#334155',
+            font: { family: '"Plus Jakarta Sans", Inter, sans-serif', size: 11, weight: '600' }
+          }
+        },
+        tooltip: {
+          backgroundColor: '#0f172a',
+          padding: 11,
+          cornerRadius: 8,
+          callbacks: {
+            label: (ctx) => {
+              const val = Number(ctx.parsed) || 0;
+              const pct = totalExact > 0 ? ((val / totalExact) * 100).toFixed(2) : '0.00';
+              return `S/ ${formatMoney(val)} (${pct}%)`;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
 async function openAnalyticsDrillDown(monthStr) {
   if (!monthStr) return;
   state.drillMonth = monthStr;
@@ -5068,13 +5557,30 @@ async function openAnalyticsDrillDown(monthStr) {
   if (lvl1) lvl1.style.display = 'none';
   if (lvl2) lvl2.style.display = 'block';
 
+  // Habilitar/deshabilitar flechas de navegación entre meses del último año
+  if (state.yearlyAnalytics && Array.isArray(state.yearlyAnalytics.months)) {
+    const idx = state.yearlyAnalytics.months.findIndex(m => m.month === monthStr);
+    const btnPrev = document.getElementById('btnDrillPrevMonth');
+    const btnNext = document.getElementById('btnDrillNextMonth');
+    if (btnPrev) btnPrev.disabled = idx <= 0;
+    if (btnNext) btnNext.disabled = idx === -1 || idx >= state.yearlyAnalytics.months.length - 1;
+  }
+
   const tbody = document.getElementById('analyticsMonthDetailBody');
+  const tfoot = document.getElementById('analyticsMonthDetailFoot');
   if (tbody) {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 20px; color: var(--text-muted);">Cargando detalle de ${escapeHtml(formatShortMonthLabel(monthStr))}...</td></tr>`;
   }
+  if (tfoot) tfoot.innerHTML = '';
 
   try {
-    const res = await fetch(`/api/reports/monthly?month=${encodeURIComponent(monthStr)}`);
+    const statusVal = document.getElementById('analyticsStatusFilter')?.value || 'all';
+    const catVal = document.getElementById('analyticsCategoryFilter')?.value || 'all';
+    const params = new URLSearchParams({ month: monthStr });
+    if (statusVal && statusVal !== 'all') params.set('status', statusVal);
+    if (catVal && catVal !== 'all') params.set('category', catVal);
+
+    const res = await fetch(`/api/reports/monthly?${params.toString()}`, { cache: 'no-store' });
     if (!res.ok) return;
     const json = await res.json();
 
@@ -5086,23 +5592,33 @@ async function openAnalyticsDrillDown(monthStr) {
     setTxt('drillTotalAmount', `S/ ${formatMoney(s.totalMonth || 0)}`);
     setTxt('drillPaidAmount', `S/ ${formatMoney(s.totalPaid || 0)}`);
     setTxt('drillPendingAmount', `S/ ${formatMoney(s.totalPending || 0)}`);
+    setTxt('drillOverdueAmount', `S/ ${formatMoney(s.totalOverdue || 0)}`);
 
     const list = Array.isArray(json.allDebts) ? json.allDebts : [];
+    const todayStr = json.today || getTodayStr();
     list.forEach(d => { state.reportDebtsMap[d.id] = d; });
+
+    // Renderizar los 2 gráficos interactivos del Nivel 2
+    renderDrillDownCharts(json);
 
     if (!tbody) return;
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 22px; color: var(--text-muted);">No existen deudas registradas en ${escapeHtml(json.monthLabel || monthStr)}.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 22px; color: var(--text-muted);">No existen deudas registradas en ${escapeHtml(json.monthLabel || monthStr)} con los filtros seleccionados.</td></tr>`;
+      if (tfoot) tfoot.innerHTML = '';
       return;
     }
 
     tbody.innerHTML = list.map(d => {
       const isPaid = d.status === 'Pagado';
+      const isOverdue = !isPaid && d.dueDate && d.dueDate < todayStr;
       const methodTxt = isPaid
         ? `${d.payment?.method || 'Pagado'}${d.payment?.transactionRef ? ` (${d.payment.transactionRef})` : ''}`
-        : 'Pendiente';
+        : (isOverdue ? 'Atrasada' : 'Pendiente');
+      const statusBadge = isPaid
+        ? '<span class="badge-pill green">PAGADO</span>'
+        : (isOverdue ? '<span class="badge-pill red">ATRASADO</span>' : '<span class="badge-pill amber">PENDIENTE</span>');
       return `
-        <tr class="${isPaid ? 'row-status-paid' : 'row-status-orange'}">
+        <tr class="${isPaid ? 'row-status-paid' : (isOverdue ? 'row-status-red' : 'row-status-orange')}">
           <td><strong>${formatDate(d.dueDate)}</strong></td>
           <td><code>${escapeHtml(d.receiptCode || d.id)}</code></td>
           <td>
@@ -5110,8 +5626,8 @@ async function openAnalyticsDrillDown(monthStr) {
             <div style="font-size: 0.74rem; color: var(--text-muted);">${escapeHtml(d.concept || '')}</div>
           </td>
           <td>${escapeHtml(d.locationName || 'Sede Principal')} &bull; <span class="category-tag">${escapeHtml(d.category || 'Otros')}</span></td>
-          <td style="text-align: right; font-weight: 800; color: ${isPaid ? '#10b981' : 'var(--text-heading)'};">S/ ${formatMoney(d.amount)}</td>
-          <td style="text-align: center;">${isPaid ? '<span class="badge-pill green">PAGADO</span>' : '<span class="badge-pill amber">PENDIENTE</span>'}</td>
+          <td style="text-align: right; font-weight: 800; color: ${isPaid ? '#10b981' : (isOverdue ? '#ef4444' : 'var(--text-heading)')};">S/ ${formatMoney(d.amount)}</td>
+          <td style="text-align: center;">${statusBadge}</td>
           <td style="text-align: center;">
             <div style="display: flex; flex-direction: column; align-items: center; gap: 4px;">
               <span style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(methodTxt)}</span>
@@ -5123,6 +5639,23 @@ async function openAnalyticsDrillDown(monthStr) {
         </tr>
       `;
     }).join('');
+
+    if (tfoot) {
+      const exactTableSum = sumExactMoney(list);
+      tfoot.innerHTML = `
+        <tr style="background: var(--bg-card-subtle); border-top: 2px solid var(--border-medium);">
+          <td colspan="4" style="font-weight: 800; color: var(--text-heading);">
+            TOTAL EXACTO DEL MES (${list.length} ${list.length === 1 ? 'deuda' : 'deudas'})
+          </td>
+          <td style="text-align: right; font-weight: 900; font-size: 1rem; color: #2563eb;">
+            S/ ${formatMoney(exactTableSum)}
+          </td>
+          <td colspan="2" style="text-align: center; font-size: 0.75rem; color: var(--text-muted);">
+            Suma exacta sin redondeo
+          </td>
+        </tr>
+      `;
+    }
   } catch {
     if (tbody) {
       tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 20px; color: #ef4444;">Error al cargar el detalle del mes.</td></tr>`;
@@ -5132,10 +5665,16 @@ async function openAnalyticsDrillDown(monthStr) {
 
 function closeAnalyticsDrillDown() {
   state.drillMonth = null;
+  currentDrillReportData = null;
+  if (drillBarChartInstance) { drillBarChartInstance.destroy(); drillBarChartInstance = null; }
+  if (drillDoughnutChartInstance) { drillDoughnutChartInstance.destroy(); drillDoughnutChartInstance = null; }
   const lvl1 = document.getElementById('analyticsLevel1');
   const lvl2 = document.getElementById('analyticsLevel2');
   if (lvl1) lvl1.style.display = 'block';
   if (lvl2) lvl2.style.display = 'none';
+  if (state.yearlyAnalytics) {
+    renderYearlyChart(state.yearlyAnalytics);
+  }
 }
 
 // ==========================================================================
