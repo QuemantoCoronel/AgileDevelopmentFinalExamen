@@ -1582,6 +1582,69 @@ async function runTests() {
       assert.ok(htmlText.includes('modalDevicePush'), 'index.html debe incluir el modal de Alertas de Windows');
     });
 
+    await test('T40 - Modo Rápido: omitir boleta al crear (skipReceipt) y omitir comprobante al pagar (skipProof) + PDF mensual válido', async () => {
+      // 1. Sin skipReceipt -> sigue exigiendo boleta (400)
+      const noSkipCreate = await api('POST', '/api/debts', {
+        provider: 'Proveedor Sin Boleta',
+        receiptCode: 'RAP-TEST-ERR',
+        amount: 99,
+        dueDate: today,
+        locationId: 'loc-1',
+        receipts: []
+      });
+      assert.strictEqual(noSkipCreate.status, 400);
+
+      // 2. Con skipReceipt: true -> crea deuda directo sin archivo (201)
+      const fastCreate = await api('POST', '/api/debts', {
+        provider: 'Proveedor Express SAC',
+        receiptCode: 'RAP-EXP-001',
+        concept: 'Demostración rápida sin boleta',
+        category: 'Servicios Básicos',
+        amount: 125.50,
+        dueDate: today,
+        locationId: 'loc-1',
+        skipReceipt: true,
+        receipts: []
+      });
+      assert.strictEqual(fastCreate.status, 201, fastCreate.json.message);
+      assert.strictEqual(fastCreate.json.data.receiptOmitted, true);
+      assert.strictEqual(fastCreate.json.data.approvalStatus, 'approved');
+      assert.strictEqual(fastCreate.json.data.receipts.length, 0);
+      const fastDebtId = fastCreate.json.data.id;
+
+      // 3. Sin skipProof -> sigue exigiendo comprobante (400)
+      const noSkipPay = await api('PUT', `/api/debts/${fastDebtId}/pay`, {
+        method: 'Transferencia',
+        paidDate: `${today}T18:00`,
+        transactionRef: 'OP-NO-PROOF',
+        proofFile: null
+      });
+      assert.strictEqual(noSkipPay.status, 400);
+
+      // 4. Con skipProof: true -> paga directo sin comprobante ni código manual (200)
+      const fastPay = await api('PUT', `/api/debts/${fastDebtId}/pay`, {
+        method: 'Transferencia',
+        paidDate: `${today}T18:05`,
+        skipProof: true,
+        proofFile: null
+      });
+      assert.strictEqual(fastPay.status, 200, fastPay.json.message);
+      assert.strictEqual(fastPay.json.data.status, 'Pagado');
+      assert.strictEqual(fastPay.json.data.payment.skippedProof, true);
+      assert.strictEqual(fastPay.json.data.payment.proofFile, null);
+      assert.ok((fastPay.json.data.payment.transactionRef || '').startsWith('RAP-OP-'));
+
+      // 5. Confirmar que el PDF mensual sigue generándose sin errores con deudas sin archivo
+      const pdfRes = await fetch(`${BASE_URL}/api/reports/monthly/pdf?month=${currentMonth}`);
+      assert.strictEqual(pdfRes.status, 200);
+      const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+      assert.strictEqual(pdfBuf.subarray(0, 5).toString('latin1'), '%PDF-');
+
+      // 6. Verificar botones de omitir en HTML
+      const html = await (await fetch(`${BASE_URL}/`)).text();
+      assert.ok(html.includes('btnToggleSkipReceipt') && html.includes('btnToggleSkipProof'));
+    });
+
     const failed = results.filter(r => !r.ok);
     console.log(`\n========================================`);
     console.log(`Resultado: ${results.length - failed.length}/${results.length} pruebas aprobadas.`);

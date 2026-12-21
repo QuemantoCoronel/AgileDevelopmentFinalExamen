@@ -1455,6 +1455,7 @@ function openNewDebtModal() {
   }
 
   state.selectedReceiptFile = null;
+  state.skipReceiptMode = false;
   state.receiptCodeValid = false;
   document.getElementById('receiptPreviewContainer').innerHTML = '';
   document.getElementById('fileReceipt').value = '';
@@ -1463,7 +1464,16 @@ function openNewDebtModal() {
   const fbCode = document.getElementById('feedbackReceiptCode');
   if (fbCode) { fbCode.style.display = 'none'; fbCode.innerHTML = ''; }
   const dropzoneReceipt = document.getElementById('dropzoneReceipt');
-  if (dropzoneReceipt) dropzoneReceipt.classList.add('required-missing');
+  if (dropzoneReceipt) {
+    dropzoneReceipt.style.display = '';
+    dropzoneReceipt.classList.add('required-missing');
+  }
+  const skipRecBanner = document.getElementById('skipReceiptBanner');
+  if (skipRecBanner) skipRecBanner.style.display = 'none';
+  const btnSkipRec = document.getElementById('btnToggleSkipReceipt');
+  if (btnSkipRec) btnSkipRec.style.display = 'inline-flex';
+  const reqRecStar = document.getElementById('reqReceiptStar');
+  if (reqRecStar) reqRecStar.style.display = '';
   const errReceipt = document.getElementById('errReceiptRequired');
   if (errReceipt) errReceipt.style.display = 'none';
 
@@ -1558,10 +1568,103 @@ async function checkReferenceWithServer(reference, excludeDebtId = null) {
   return null;
 }
 
+function toggleSkipReceiptMode(forceState) {
+  const next = typeof forceState === 'boolean' ? forceState : !state.skipReceiptMode;
+  state.skipReceiptMode = next;
+  const dropzone = document.getElementById('dropzoneReceipt');
+  const banner = document.getElementById('skipReceiptBanner');
+  const btn = document.getElementById('btnToggleSkipReceipt');
+  const star = document.getElementById('reqReceiptStar');
+  const errEl = document.getElementById('errReceiptRequired');
+
+  if (next) {
+    state.selectedReceiptFile = null;
+    const fInput = document.getElementById('fileReceipt');
+    if (fInput) fInput.value = '';
+    const prev = document.getElementById('receiptPreviewContainer');
+    if (prev) prev.innerHTML = '';
+    const auditBox = document.getElementById('receiptAuditBox');
+    if (auditBox) { auditBox.style.display = 'none'; auditBox.innerHTML = ''; }
+    if (dropzone) dropzone.style.display = 'none';
+    if (banner) banner.style.display = 'flex';
+    if (btn) btn.style.display = 'none';
+    if (star) star.style.display = 'none';
+    if (errEl) errEl.style.display = 'none';
+
+    // Si aún no escribió código de recibo, autogenerar uno único para agilizar
+    const codeInp = document.getElementById('inpReceiptCode');
+    if (codeInp && !codeInp.value.trim()) {
+      const quickCode = `RAP-${Date.now().toString().slice(-6)}`;
+      codeInp.value = quickCode;
+      codeInp.classList.remove('input-error');
+      validateReceiptCodeRealtime(quickCode);
+    }
+    showToast('Modo Rápido activo: puedes guardar la deuda sin subir boleta.', 'info');
+  } else {
+    if (dropzone) {
+      dropzone.style.display = '';
+      if (!state.selectedReceiptFile) dropzone.classList.add('required-missing');
+    }
+    if (banner) banner.style.display = 'none';
+    if (btn) btn.style.display = 'inline-flex';
+    if (star) star.style.display = '';
+  }
+  updateNewDebtSubmitState();
+}
+
+function toggleSkipProofMode(forceState) {
+  const next = typeof forceState === 'boolean' ? forceState : !state.skipProofMode;
+  state.skipProofMode = next;
+  const dropzone = document.getElementById('dropzonePaymentProof');
+  const banner = document.getElementById('skipProofBanner');
+  const btn = document.getElementById('btnToggleSkipProof');
+  const star = document.getElementById('reqProofStar');
+
+  if (next) {
+    state.selectedPaymentProofFile = null;
+    const fInput = document.getElementById('filePaymentProof');
+    if (fInput) fInput.value = '';
+    const prev = document.getElementById('paymentProofPreviewContainer');
+    if (prev) prev.innerHTML = '';
+    const auditBox = document.getElementById('proofAuditBox');
+    if (auditBox) { auditBox.style.display = 'none'; auditBox.innerHTML = ''; }
+    if (dropzone) dropzone.style.display = 'none';
+    if (banner) banner.style.display = 'flex';
+    if (btn) btn.style.display = 'none';
+    if (star) star.style.display = 'none';
+
+    // Autocompletar N° de operación / recibo si está vacío para poder pagar en 1 clic
+    if (state.activePaymentMethod === 'Efectivo') {
+      const cashInp = document.getElementById('inpCashVoucher');
+      if (cashInp && !cashInp.value.trim()) {
+        cashInp.value = `RAP-EF-${Date.now().toString().slice(-6)}`;
+        cashInp.classList.remove('input-error');
+      }
+    } else if (state.activePaymentMethod === 'Transferencia') {
+      const refInp = document.getElementById('inpTransferRef');
+      if (refInp && !refInp.value.trim()) {
+        refInp.value = `RAP-OP-${Date.now().toString().slice(-6)}`;
+        refInp.classList.remove('input-error');
+      }
+    }
+    state.paymentRefValid = true;
+    showToast('Pago Rápido activo: puedes confirmar el pago sin subir comprobante.', 'info');
+  } else {
+    if (dropzone) {
+      dropzone.style.display = '';
+      if (!state.selectedPaymentProofFile) dropzone.classList.add('required-missing');
+    }
+    if (banner) banner.style.display = 'none';
+    if (btn) btn.style.display = 'inline-flex';
+    if (star) star.style.display = '';
+  }
+  updatePaySubmitButtonState();
+}
+
 function updateNewDebtSubmitState() {
   const submitBtn = document.getElementById('btnSubmitNewDebt');
   if (!submitBtn) return;
-  const fileBlocked = !!state.selectedReceiptFile?.isBlocked;
+  const fileBlocked = !state.skipReceiptMode && !!state.selectedReceiptFile?.isBlocked;
   const codeInput = document.getElementById('inpReceiptCode');
   const hasCodeError = !!(codeInput && codeInput.classList.contains('input-error'));
   submitBtn.disabled = fileBlocked || hasCodeError;
@@ -1596,11 +1699,11 @@ function updatePaySubmitButtonState() {
   }
   submitBtn.style.background = '';
   submitBtn.style.borderColor = '';
-  const hasValidProof = !!(state.selectedPaymentProofFile && !state.selectedPaymentProofFile.isBlocked);
-  submitBtn.disabled = !(hasValidProof && state.paymentRefValid);
+  const hasValidProof = !!state.skipProofMode || !!(state.selectedPaymentProofFile && !state.selectedPaymentProofFile.isBlocked);
+  submitBtn.disabled = !(hasValidProof && (state.paymentRefValid || state.skipProofMode));
   submitBtn.innerHTML = `
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-    Confirmar y Marcar como Pagado
+    ${state.skipProofMode ? '⚡ Confirmar Pago Rápido' : 'Confirmar y Marcar como Pagado'}
   `;
 }
 
@@ -2576,8 +2679,9 @@ async function handleCreateDebt(e) {
   }
   document.getElementById('inpDueDate').classList.remove('input-error');
 
-  // Strict Requirement: Factura o recibo obligatorio (PDF o Imagen)
-  if (!state.selectedReceiptFile || (!state.selectedReceiptFile.dataUrl && !state.selectedReceiptFile.url)) {
+  // Strict Requirement: Factura o recibo obligatorio salvo que el usuario active "Omitir boleta (Rápido)"
+  const skipReceipt = !!state.skipReceiptMode && !state.selectedReceiptFile;
+  if (!skipReceipt && (!state.selectedReceiptFile || (!state.selectedReceiptFile.dataUrl && !state.selectedReceiptFile.url))) {
     const dropzoneReceipt = document.getElementById('dropzoneReceipt');
     const errReceipt = document.getElementById('errReceiptRequired');
     if (dropzoneReceipt) {
@@ -2585,27 +2689,29 @@ async function handleCreateDebt(e) {
       dropzoneReceipt.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     if (errReceipt) errReceipt.style.display = 'block';
-    showToast('Requisito obligatorio: Debes adjuntar la factura, boleta o recibo (PDF o Imagen) para crear el post-it.', 'error');
+    showToast('Adjunta la boleta/recibo o haz clic en "⚡ Omitir boleta (Rápido)" para registrar directamente.', 'error');
     return;
   }
 
   const receipts = [];
-  receipts.push({
-    id: 'rec-' + Date.now(),
-    name: state.selectedReceiptFile.name,
-    type: state.selectedReceiptFile.type,
-    size: state.selectedReceiptFile.size,
-    url: state.selectedReceiptFile.dataUrl,
-    dataUrl: state.selectedReceiptFile.dataUrl,
-    fileHash: state.selectedReceiptFile.fileHash,
-    visualSignature: state.selectedReceiptFile.visualSignature || null,
-    aspectRatio: state.selectedReceiptFile.aspectRatio || null,
-    trimmedVisualSignature: state.selectedReceiptFile.trimmedVisualSignature || null,
-    trimmedAspectRatio: state.selectedReceiptFile.trimmedAspectRatio || null,
-    extractedText: state.selectedReceiptFile.extractedText || '',
-    qrData: state.selectedReceiptFile.qrData || null,
-    uploadDate: getTodayStr()
-  });
+  if (!skipReceipt && state.selectedReceiptFile) {
+    receipts.push({
+      id: 'rec-' + Date.now(),
+      name: state.selectedReceiptFile.name,
+      type: state.selectedReceiptFile.type,
+      size: state.selectedReceiptFile.size,
+      url: state.selectedReceiptFile.dataUrl,
+      dataUrl: state.selectedReceiptFile.dataUrl,
+      fileHash: state.selectedReceiptFile.fileHash,
+      visualSignature: state.selectedReceiptFile.visualSignature || null,
+      aspectRatio: state.selectedReceiptFile.aspectRatio || null,
+      trimmedVisualSignature: state.selectedReceiptFile.trimmedVisualSignature || null,
+      trimmedAspectRatio: state.selectedReceiptFile.trimmedAspectRatio || null,
+      extractedText: state.selectedReceiptFile.extractedText || '',
+      qrData: state.selectedReceiptFile.qrData || null,
+      uploadDate: getTodayStr()
+    });
+  }
 
   const locationId = document.getElementById('inpLocation')?.value || state.config?.locations?.[0]?.id || 'loc-1';
   const providerBank = (document.getElementById('inpProviderBank')?.value || '').trim();
@@ -2625,6 +2731,7 @@ async function handleCreateDebt(e) {
     locationId,
     isRecurring,
     recurringCategory: isRecurring ? recurringCategory : null,
+    skipReceipt,
     receipts
   };
 
@@ -2774,12 +2881,23 @@ function openPayModal(debtId, preferredMethod = null) {
   if (auditB) { auditB.style.display = 'none'; auditB.innerHTML = ''; }
 
   state.selectedPaymentProofFile = null;
+  state.skipProofMode = false;
   state.paymentRefValid = false;
   state.selectedDirectMethodId = '';
   document.getElementById('filePaymentProof').value = '';
   document.getElementById('paymentProofPreviewContainer').innerHTML = '';
   document.getElementById('btnSubmitPayment').disabled = true;
-  document.getElementById('dropzonePaymentProof').classList.add('required-missing');
+  const dzProof = document.getElementById('dropzonePaymentProof');
+  if (dzProof) {
+    dzProof.style.display = '';
+    dzProof.classList.add('required-missing');
+  }
+  const skipPBanner = document.getElementById('skipProofBanner');
+  if (skipPBanner) skipPBanner.style.display = 'none';
+  const btnSkipP = document.getElementById('btnToggleSkipProof');
+  if (btnSkipP) btnSkipP.style.display = 'inline-flex';
+  const reqPStar = document.getElementById('reqProofStar');
+  if (reqPStar) reqPStar.style.display = '';
 
   renderDirectPaymentMethods(Number(debt.amount) || 0);
   updateDirectSecurityCodeUI();
@@ -3141,13 +3259,14 @@ async function handleExecutePayment(e) {
     return;
   }
 
-  // FLUJO 2: PAGO CON VOUCHER ADJUNTO (Transferencia o Efectivo)
-  if (!state.selectedPaymentProofFile) {
-    showToast('REQUISITO OBLIGATORIO: Adjunte el comprobante en formato PDF o Imagen para marcar como pagada.', 'error');
+  // FLUJO 2: PAGO CON VOUCHER ADJUNTO O MODO PAGO RÁPIDO (Transferencia o Efectivo)
+  const skipProof = !!state.skipProofMode && !state.selectedPaymentProofFile;
+  if (!skipProof && !state.selectedPaymentProofFile) {
+    showToast('Adjunta el comprobante o haz clic en "⚡ Omitir comprobante (Pago Rápido)".', 'error');
     return;
   }
 
-  if (state.selectedPaymentProofFile.isBlocked) {
+  if (!skipProof && state.selectedPaymentProofFile.isBlocked) {
     showToast('El comprobante adjunto fue rechazado (inválido, duplicado o ajeno). Por favor adjunte un comprobante legítimo y único.', 'error');
     return;
   }
@@ -3163,7 +3282,10 @@ async function handleExecutePayment(e) {
   let transactionRef = '';
 
   if (method === 'Efectivo') {
-    const voucher = (document.getElementById('inpCashVoucher')?.value || '').trim();
+    let voucher = (document.getElementById('inpCashVoucher')?.value || '').trim();
+    if (!voucher && skipProof) {
+      voucher = `RAP-EF-${Date.now().toString().slice(-6)}`;
+    }
     const custodian = (document.getElementById('inpCashCustodian')?.value || '').trim() || 'Caja Chica Administración';
     const receiverRole = document.getElementById('inpCashReceiverRole')?.value || 'Cobrador / Proveedor';
     const receiverDetail = (document.getElementById('inpCashReceiver')?.value || '').trim();
@@ -3193,11 +3315,14 @@ async function handleExecutePayment(e) {
       cashCustodian: custodian,
       receivedBy: receivedBy,
       receiverRole: receiverRole,
-      cashNotes: 'Pago liquidado en efectivo con registro de recibo.'
+      cashNotes: skipProof ? 'Pago rápido en efectivo (sin comprobante).' : 'Pago liquidado en efectivo con registro de recibo.'
     };
     transactionRef = voucher;
   } else {
-    const rawRef = (document.getElementById('inpTransferRef')?.value || '').trim();
+    let rawRef = (document.getElementById('inpTransferRef')?.value || '').trim();
+    if (!rawRef && skipProof) {
+      rawRef = `RAP-OP-${Date.now().toString().slice(-6)}`;
+    }
     const rCheck = validateCodeFormatClient(rawRef, 3, 50, 'El código / N° de operación bancaria');
     if (!rCheck.valid) {
       document.getElementById('inpTransferRef')?.classList.add('input-error');
@@ -3222,7 +3347,8 @@ async function handleExecutePayment(e) {
     paidBy: `${state.currentUser.name} (${state.currentUser.title})`,
     transactionRef,
     updatedAmount,
-    proofFile: {
+    skipProof,
+    proofFile: skipProof ? null : {
       name: state.selectedPaymentProofFile.name,
       type: state.selectedPaymentProofFile.type,
       url: state.selectedPaymentProofFile.url || state.selectedPaymentProofFile.dataUrl,
@@ -3250,7 +3376,7 @@ async function handleExecutePayment(e) {
     });
 
     if (res.ok) {
-      showToast('Pago registrado y comprobante verificado exitosamente.', 'success');
+      showToast(skipProof ? 'Pago rápido registrado exitosamente (sin comprobante).' : 'Pago registrado y comprobante verificado exitosamente.', 'success');
       closeModal('modalPayDebt');
       loadData();
     } else {

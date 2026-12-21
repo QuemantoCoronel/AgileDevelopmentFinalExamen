@@ -3426,17 +3426,22 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { success: false, message: accCheck.message });
         }
 
-        // Strict Requirement: Factura o recibo obligatorio (PDF o Imagen)
-        if (!body.receipts || !Array.isArray(body.receipts) || body.receipts.length === 0) {
-          return sendJson(res, 400, {
-            success: false,
-            message: 'Requisito obligatorio: Debe adjuntar la factura, boleta o recibo contable (PDF o Imagen) para crear el post-it.'
-          });
-        }
-        const firstReceipt = body.receipts[0];
-        const fileCheck = validateUploadedFileObject(firstReceipt, 'El archivo de la factura o recibo');
-        if (!fileCheck.valid) {
-          return sendJson(res, 400, { success: false, message: fileCheck.message });
+        // Permitir omitir boleta/factura cuando el usuario activa explícitamente "Modo Rápido" (skipReceipt: true)
+        const skipReceipt = body.skipReceipt === true && (!body.receipts || !Array.isArray(body.receipts) || body.receipts.length === 0);
+        let firstReceipt = null;
+        let fileCheck = null;
+        if (!skipReceipt) {
+          if (!body.receipts || !Array.isArray(body.receipts) || body.receipts.length === 0) {
+            return sendJson(res, 400, {
+              success: false,
+              message: 'Requisito obligatorio: Debe adjuntar la factura, boleta o recibo contable (PDF o Imagen) o activar "Omitir boleta (Rápido)".'
+            });
+          }
+          firstReceipt = body.receipts[0];
+          fileCheck = validateUploadedFileObject(firstReceipt, 'El archivo de la factura o recibo');
+          if (!fileCheck.valid) {
+            return sendJson(res, 400, { success: false, message: fileCheck.message });
+          }
         }
 
         const debts = readDebts();
@@ -3464,148 +3469,159 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        // CAPA 2: Código QR único (boletas/facturas electrónicas SUNAT o vouchers con QR)
-        const receiptQrHash = normalizeQrHash(firstReceipt.qrData);
-        if (receiptQrHash) {
-          const dupQr = findDuplicateQr(debts, receiptQrHash);
-          if (dupQr) {
-            return sendJson(res, 409, {
-              success: false,
-              message: `Código QR duplicado rechazado: Este comprobante tiene el mismo código QR que '${dupQr.fileName}' de la deuda '${dupQr.debtId}' (${dupQr.provider}). Aunque sea una foto o captura nueva, corresponde a un recibo ya registrado.`
-            });
-          }
-        }
-
-        // CAPA 3: Hash SHA-256 binario real
-        const receiptHash = fileCheck.fileHash;
-        const receiptBuf = fileCheck.buffer;
-        const dupHash = findDuplicateHash(debts, receiptHash);
-        if (dupHash) {
-          return sendJson(res, 409, {
-            success: false,
-            message: `Archivo duplicado rechazado: Este comprobante (Hash SHA-256: ${receiptHash.substring(0, 16)}...) ya fue registrado previamente en la deuda '${dupHash.debtId}' (${dupHash.provider}). Aunque tenga diferente nombre, el contenido binario es exactamente el mismo.`
-          });
-        }
-
-        // CAPA 4: Doble huella visual perceptual (completa + auto-recortada) para Imágenes Y Página 1 de PDFs
+        let receiptQrHash = null;
+        let receiptHash = null;
         let receiptVisualSig = null;
         let receiptAspectRatio = null;
         let receiptTrimmedSig = null;
         let receiptTrimmedAspect = null;
-        if (firstReceipt.visualSignature) {
-          if (!parseVisualSignature(firstReceipt.visualSignature)) {
-            return sendJson(res, 400, { success: false, message: 'Huella visual de imagen inválida.' });
-          }
-          receiptVisualSig = firstReceipt.visualSignature;
-          receiptAspectRatio = typeof firstReceipt.aspectRatio === 'number' ? firstReceipt.aspectRatio : null;
-        }
-        if (firstReceipt.trimmedVisualSignature) {
-          if (!parseVisualSignature(firstReceipt.trimmedVisualSignature)) {
-            return sendJson(res, 400, { success: false, message: 'Huella visual recortada inválida.' });
-          }
-          receiptTrimmedSig = firstReceipt.trimmedVisualSignature;
-          receiptTrimmedAspect = typeof firstReceipt.trimmedAspectRatio === 'number' ? firstReceipt.trimmedAspectRatio : null;
-        }
-        // Extraer texto y campos reales ANTES de comparar huella visual (evita falsos positivos en recibos distintos con la misma plantilla)
-        const serverPdfText = fileCheck.isPdf ? extractPdfText(receiptBuf, false) : '';
-        const serverPdfLines = fileCheck.isPdf ? extractPdfText(receiptBuf, true) : '';
-        const clientExtractedText = typeof firstReceipt.extractedText === 'string' ? firstReceipt.extractedText.trim() : '';
-        const combinedText = [serverPdfText, clientExtractedText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-        const combinedMultilineText = [serverPdfLines, clientExtractedText].filter(Boolean).join('\n').trim();
-        const receiptTextHash = computePdfTextHash(combinedText);
-        const docFields = extractInvoiceFieldsFromText(combinedMultilineText, cfg);
+        let combinedText = '';
+        let receiptTextHash = null;
+        let docFields = {};
+        let rInsp = { isAlienDocument: false, needsManagerReview: false, ownershipStatus: 'omitted', belongsToCompany: true, alienIdentifiers: [] };
 
-        if (receiptVisualSig || receiptTrimmedSig) {
-          const dupVisual = findDuplicateVisual(
-            debts,
-            receiptVisualSig,
-            receiptAspectRatio,
-            { contentContext: { extractedText: combinedText, extractedFields: docFields } },
-            receiptTrimmedSig,
-            receiptTrimmedAspect
-          );
-          if (dupVisual) {
+        if (!skipReceipt && firstReceipt && fileCheck) {
+          // CAPA 2: Código QR único (boletas/facturas electrónicas SUNAT o vouchers con QR)
+          receiptQrHash = normalizeQrHash(firstReceipt.qrData);
+          if (receiptQrHash) {
+            const dupQr = findDuplicateQr(debts, receiptQrHash);
+            if (dupQr) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Código QR duplicado rechazado: Este comprobante tiene el mismo código QR que '${dupQr.fileName}' de la deuda '${dupQr.debtId}' (${dupQr.provider}). Aunque sea una foto o captura nueva, corresponde a un recibo ya registrado.`
+              });
+            }
+          }
+
+          // CAPA 3: Hash SHA-256 binario real
+          receiptHash = fileCheck.fileHash;
+          const receiptBuf = fileCheck.buffer;
+          const dupHash = findDuplicateHash(debts, receiptHash);
+          if (dupHash) {
             return sendJson(res, 409, {
               success: false,
-              message: `Comprobante visualmente duplicado rechazado (similitud ${dupVisual.similarity}%): Esta misma imagen o documento ya fue registrado en la deuda '${dupVisual.debtId}' (${dupVisual.provider}, archivo '${dupVisual.fileName}'). No se permite reutilizarlo convirtiéndolo de formato ni con capturas de pantalla.`
+              message: `Archivo duplicado rechazado: Este comprobante (Hash SHA-256: ${receiptHash.substring(0, 16)}...) ya fue registrado previamente en la deuda '${dupHash.debtId}' (${dupHash.provider}). Aunque tenga diferente nombre, el contenido binario es exactamente el mismo.`
             });
           }
-        }
 
-        // CAPA 5: Texto extraído (PDF backend + PDF.js/OCR cliente) -> exacto + similitud difusa >= 85%
-        if (receiptTextHash || normalizeTextForMatch(combinedText).length >= 30) {
-          const dupText = findDuplicatePdfText(debts, receiptTextHash, null, combinedText);
-          if (dupText) {
-            const label = dupText.matchKind === 'text-fuzzy'
-              ? `Documento casi idéntico rechazado (similitud textual ${dupText.similarity}%)`
-              : 'Documento duplicado rechazado (mismo contenido textual)';
-            return sendJson(res, 409, {
-              success: false,
-              message: `${label}: El contenido coincide con '${dupText.fileName}' de la deuda '${dupText.debtId}' (${dupText.provider}). No se permite subir PDFs similares ni capturas del mismo recibo.`
-            });
+          // CAPA 4: Doble huella visual perceptual (completa + auto-recortada) para Imágenes Y Página 1 de PDFs
+          if (firstReceipt.visualSignature) {
+            if (!parseVisualSignature(firstReceipt.visualSignature)) {
+              return sendJson(res, 400, { success: false, message: 'Huella visual de imagen inválida.' });
+            }
+            receiptVisualSig = firstReceipt.visualSignature;
+            receiptAspectRatio = typeof firstReceipt.aspectRatio === 'number' ? firstReceipt.aspectRatio : null;
           }
-        }
+          if (firstReceipt.trimmedVisualSignature) {
+            if (!parseVisualSignature(firstReceipt.trimmedVisualSignature)) {
+              return sendJson(res, 400, { success: false, message: 'Huella visual recortada inválida.' });
+            }
+            receiptTrimmedSig = firstReceipt.trimmedVisualSignature;
+            receiptTrimmedAspect = typeof firstReceipt.trimmedAspectRatio === 'number' ? firstReceipt.trimmedAspectRatio : null;
+          }
+          // Extraer texto y campos reales ANTES de comparar huella visual (evita falsos positivos en recibos distintos con la misma plantilla)
+          const serverPdfText = fileCheck.isPdf ? extractPdfText(receiptBuf, false) : '';
+          const serverPdfLines = fileCheck.isPdf ? extractPdfText(receiptBuf, true) : '';
+          const clientExtractedText = typeof firstReceipt.extractedText === 'string' ? firstReceipt.extractedText.trim() : '';
+          combinedText = [serverPdfText, clientExtractedText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+          const combinedMultilineText = [serverPdfLines, clientExtractedText].filter(Boolean).join('\n').trim();
+          receiptTextHash = computePdfTextHash(combinedText);
+          docFields = extractInvoiceFieldsFromText(combinedMultilineText, cfg);
 
-        // CAPA 5B: Validación de datos reales extraídos de la boleta/factura (bloquea reutilización aunque cambien lo escrito)
-        if (docFields.receiptCode) {
-          const dupDocCode = findDuplicateReference(debts, docFields.receiptCode);
-          if (dupDocCode) {
-            return sendJson(res, 409, {
-              success: false,
-              message: `Boleta duplicada rechazada: El comprobante adjunto pertenece al código '${docFields.receiptCode}', el cual ya fue registrado anteriormente en '${dupDocCode.debtId}' (${dupDocCode.provider} por ${dupDocCode.currency} ${Number(dupDocCode.amount || 0).toFixed(2)}, estado: ${dupDocCode.status}). No se puede volver a subir la misma boleta.`
-            });
+          if (receiptVisualSig || receiptTrimmedSig) {
+            const dupVisual = findDuplicateVisual(
+              debts,
+              receiptVisualSig,
+              receiptAspectRatio,
+              { contentContext: { extractedText: combinedText, extractedFields: docFields } },
+              receiptTrimmedSig,
+              receiptTrimmedAspect
+            );
+            if (dupVisual) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Comprobante visualmente duplicado rechazado (similitud ${dupVisual.similarity}%): Esta misma imagen o documento ya fue registrado en la deuda '${dupVisual.debtId}' (${dupVisual.provider}, archivo '${dupVisual.fileName}'). No se permite reutilizarlo convirtiéndolo de formato ni con capturas de pantalla.`
+              });
+            }
           }
-        }
-        if (docFields.provider && docFields.amount && docFields.dueDate) {
-          const dupDocData = findAccountingDuplicate(debts, {
-            provider: docFields.provider,
-            amount: docFields.amount,
-            dueDate: docFields.dueDate,
-            locationId: selectedLocation.id,
-            isRecurring: !!body.isRecurring,
-            recurringCategory,
-            category: body.category || 'Otros'
-          });
-          if (dupDocData) {
-            return sendJson(res, 409, {
+
+          // CAPA 5: Texto extraído (PDF backend + PDF.js/OCR cliente) -> exacto + similitud difusa >= 85%
+          if (receiptTextHash || normalizeTextForMatch(combinedText).length >= 30) {
+            const dupText = findDuplicatePdfText(debts, receiptTextHash, null, combinedText);
+            if (dupText) {
+              const label = dupText.matchKind === 'text-fuzzy'
+                ? `Documento casi idéntico rechazado (similitud textual ${dupText.similarity}%)`
+                : 'Documento duplicado rechazado (mismo contenido textual)';
+              return sendJson(res, 409, {
+                success: false,
+                message: `${label}: El contenido coincide con '${dupText.fileName}' de la deuda '${dupText.debtId}' (${dupText.provider}). No se permite subir PDFs similares ni capturas del mismo recibo.`
+              });
+            }
+          }
+
+          // CAPA 5B: Validación de datos reales extraídos de la boleta/factura (bloquea reutilización aunque cambien lo escrito)
+          if (docFields.receiptCode) {
+            const dupDocCode = findDuplicateReference(debts, docFields.receiptCode);
+            if (dupDocCode) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Boleta duplicada rechazada: El comprobante adjunto pertenece al código '${docFields.receiptCode}', el cual ya fue registrado anteriormente en '${dupDocCode.debtId}' (${dupDocCode.provider} por ${dupDocCode.currency} ${Number(dupDocCode.amount || 0).toFixed(2)}, estado: ${dupDocCode.status}). No se puede volver a subir la misma boleta.`
+              });
+            }
+          }
+          if (docFields.provider && docFields.amount && docFields.dueDate) {
+            const dupDocData = findAccountingDuplicate(debts, {
+              provider: docFields.provider,
+              amount: docFields.amount,
+              dueDate: docFields.dueDate,
+              locationId: selectedLocation.id,
+              isRecurring: !!body.isRecurring,
+              recurringCategory,
+              category: body.category || 'Otros'
+            });
+            if (dupDocData) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Boleta duplicada rechazada: Esta boleta ya fue subida anteriormente con los mismos datos (${dupDocData.reason}).`
+              });
+            }
+          }
+
+          // VALIDACIÓN DE TITULARIDAD (Titular configurable + Opción B: ilegibles pasan a revisión de Gerencia)
+          rInsp = inspectDocumentBelonging(combinedText, provider, amount, cfg);
+          if (rInsp.isAlienDocument) {
+            const alienWho = rInsp.alienIdentifiers.length > 0 ? ` (${rInsp.alienIdentifiers.join(', ')})` : '';
+            return sendJson(res, 400, {
               success: false,
-              message: `Boleta duplicada rechazada: Esta boleta ya fue subida anteriormente con los mismos datos (${dupDocData.reason}).`
+              message: `Comprobante ajeno rechazado: Este recibo no pertenece al titular autorizado ${cfg.ownerName}${cfg.ownerDocument ? ' (' + cfg.ownerDocument + ')' : ''}${alienWho}. No se permite registrar recibos de otras personas en el sistema.`
             });
           }
         }
 
         // CAPA 6: Regla contable anti-duplicado (mismo proveedor+monto+fecha ±3d o mismo local+servicio recurrente en el mes)
-        const accDup = findAccountingDuplicate(debts, {
-          provider,
-          amount,
-          dueDate: body.dueDate,
-          locationId: selectedLocation.id,
-          isRecurring: !!body.isRecurring,
-          recurringCategory,
-          category: body.category || 'Otros'
-        });
-        if (accDup) {
-          return sendJson(res, 409, {
-            success: false,
-            message: `Posible registro duplicado bloqueado: ${accDup.reason}`
+        if (!skipReceipt) {
+          const accDup = findAccountingDuplicate(debts, {
+            provider,
+            amount,
+            dueDate: body.dueDate,
+            locationId: selectedLocation.id,
+            isRecurring: !!body.isRecurring,
+            recurringCategory,
+            category: body.category || 'Otros'
           });
+          if (accDup) {
+            return sendJson(res, 409, {
+              success: false,
+              message: `Posible registro duplicado bloqueado: ${accDup.reason}`
+            });
+          }
         }
 
-        // VALIDACIÓN DE TITULARIDAD (Titular configurable + Opción B: ilegibles pasan a revisión de Gerencia)
-        const rInsp = inspectDocumentBelonging(combinedText, provider, amount, cfg);
-        if (rInsp.isAlienDocument) {
-          const alienWho = rInsp.alienIdentifiers.length > 0 ? ` (${rInsp.alienIdentifiers.join(', ')})` : '';
-          return sendJson(res, 400, {
-            success: false,
-            message: `Comprobante ajeno rechazado: Este recibo no pertenece al titular autorizado ${cfg.ownerName}${cfg.ownerDocument ? ' (' + cfg.ownerDocument + ')' : ''}${alienWho}. No se permite registrar recibos de otras personas en el sistema.`
-          });
-        }
-
-        const needsReview = rInsp.needsManagerReview;
+        const needsReview = skipReceipt ? false : rInsp.needsManagerReview;
         const { limaDate } = getSystemDateStrings();
         const newId = generateDebtId(debts, body.dueDate);
 
-        const receiptsToSave = (Array.isArray(body.receipts) ? body.receipts : []).map((r, i) => {
+        const receiptsToSave = skipReceipt ? [] : (Array.isArray(body.receipts) ? body.receipts : []).map((r, i) => {
           if (i === 0) {
             const cleanR = { ...r };
             delete cleanR.dataUrl;
@@ -3652,8 +3668,9 @@ const server = http.createServer(async (req, res) => {
           approvalNote: needsReview
             ? 'Documento con texto poco legible: titular no verificado automáticamente. Pendiente de aprobación de Gerencia.'
             : '',
-          reviewedBy: needsReview ? '' : 'Auditoría Automática',
+          reviewedBy: needsReview ? '' : (skipReceipt ? 'Registro Rápido (Sin boleta)' : 'Auditoría Automática'),
           reviewedAt: needsReview ? '' : limaDate,
+          receiptOmitted: skipReceipt,
           isRecurring: !!body.isRecurring,
           recurringCategory: recurringCategory,
           assignedTo: 'Asistente',
@@ -3677,7 +3694,9 @@ const server = http.createServer(async (req, res) => {
           needsManagerReview: needsReview,
           message: needsReview
             ? 'Tarea registrada en estado "En revisión por Gerencia" porque no se pudo leer el titular del recibo. El Gerente deberá aprobarla antes de poder pagarla.'
-            : 'Tarea de pago creada exitosamente y titular verificado.',
+            : (skipReceipt
+                ? 'Tarea de pago creada en Modo Rápido (sin boleta adjunta).'
+                : 'Tarea de pago creada exitosamente y titular verificado.'),
           data: newDebt
         });
       }
@@ -3900,16 +3919,20 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // PUT /api/debts/:id/pay (Marcar como Pagado adjuntando Voucher - Asistente)
+      // PUT /api/debts/:id/pay (Marcar como Pagado adjuntando Voucher o en Modo Rápido sin comprobante)
       const payMatch = pathname.match(/^\/api\/debts\/([^/]+)\/pay$/);
       if (payMatch && method === 'PUT') {
         const debtId = decodeURIComponent(payMatch[1]);
         const body = await parseBody(req);
 
-        // Strict Requirement: Comprobante obligatorio (PDF o imagen)
-        const proofCheck = validateUploadedFileObject(body.proofFile, 'El comprobante de pago');
-        if (!proofCheck.valid) {
-          return sendJson(res, 400, { success: false, message: proofCheck.message });
+        // Permitir omitir comprobante solo cuando se envía skipProof: true explícitamente (Modo Pago Rápido)
+        const skipProof = body.skipProof === true && !body.proofFile;
+        let proofCheck = null;
+        if (!skipProof) {
+          proofCheck = validateUploadedFileObject(body.proofFile, 'El comprobante de pago');
+          if (!proofCheck.valid) {
+            return sendJson(res, 400, { success: false, message: proofCheck.message });
+          }
         }
 
         // Fecha calendario válida (sin restricciones artificiales para permitir datos de prueba)
@@ -3955,7 +3978,10 @@ const server = http.createServer(async (req, res) => {
         let cashControl = null;
         let transactionRef = '';
         if (methodType === 'Efectivo') {
-          const voucherCheck = validateCodeField(body.cashVoucherNumber, 3, 30, 'El código / N° de recibo de pago en efectivo');
+          const rawCashRef = (skipProof && !String(body.cashVoucherNumber || '').trim())
+            ? `RAP-EF-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
+            : body.cashVoucherNumber;
+          const voucherCheck = validateCodeField(rawCashRef, 3, 30, 'El código / N° de recibo de pago en efectivo');
           if (!voucherCheck.valid) {
             return sendJson(res, 400, { success: false, message: voucherCheck.message });
           }
@@ -3970,11 +3996,14 @@ const server = http.createServer(async (req, res) => {
             cashVoucherNumber: voucher,
             cashCustodian: custodian,
             receivedBy: receivedBy,
-            cashNotes: 'Pago liquidado en efectivo con registro de recibo.'
+            cashNotes: skipProof ? 'Pago rápido en efectivo (comprobante omitido).' : 'Pago liquidado en efectivo con registro de recibo.'
           };
           transactionRef = voucher;
         } else {
-          const refCheck = validateCodeField(body.transactionRef, 3, 50, 'El código / N° de operación bancaria');
+          const rawTransRef = (skipProof && !String(body.transactionRef || '').trim())
+            ? `RAP-OP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`
+            : body.transactionRef;
+          const refCheck = validateCodeField(rawTransRef, 3, 50, 'El código / N° de operación bancaria');
           if (!refCheck.valid) {
             return sendJson(res, 400, { success: false, message: refCheck.message });
           }
@@ -3990,101 +4019,109 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        const payDupOpts = { excludeDebtId: debtId, includeOwnReceipts: true };
-
-        // CAPA 2: Código QR único en comprobante de pago
-        const proofQrHash = normalizeQrHash(body.proofFile.qrData);
-        if (proofQrHash) {
-          const dupQr = findDuplicateQr(debts, proofQrHash, payDupOpts);
-          if (dupQr) {
-            return sendJson(res, 409, {
-              success: false,
-              message: `Comprobante con código QR duplicado rechazado: Este QR ya fue registrado (${dupQr.type}) en la deuda '${dupQr.debtId}' (${dupQr.provider}).`
-            });
-          }
-        }
-
-        // CAPA 3: Hash SHA-256 binario real (también impide reutilizar la factura inicial de la misma deuda)
-        const proofHash = proofCheck.fileHash;
-        const proofBuf = proofCheck.buffer;
-        const dupHash = findDuplicateHash(debts, proofHash, payDupOpts);
-        if (dupHash) {
-          return sendJson(res, 409, {
-            success: false,
-            message: `Comprobante de pago duplicado rechazado: Este archivo (Hash SHA-256: ${proofHash.substring(0, 16)}...) ya fue registrado previamente (${dupHash.type}) en la deuda '${dupHash.debtId}' (${dupHash.provider}). Aunque se le cambie de nombre, el contenido binario es idéntico.`
-          });
-        }
-
-        // CAPA 4: Doble huella visual perceptual (completa + auto-recortada) para Imágenes y PDFs
+        let proofQrHash = null;
+        let proofHash = null;
         let proofVisualSig = null;
         let proofAspectRatio = null;
         let proofTrimmedSig = null;
         let proofTrimmedAspect = null;
-        if (body.proofFile.visualSignature) {
-          if (!parseVisualSignature(body.proofFile.visualSignature)) {
-            return sendJson(res, 400, { success: false, message: 'Huella visual del comprobante inválida.' });
-          }
-          proofVisualSig = body.proofFile.visualSignature;
-          proofAspectRatio = typeof body.proofFile.aspectRatio === 'number' ? body.proofFile.aspectRatio : null;
-        }
-        if (body.proofFile.trimmedVisualSignature) {
-          if (!parseVisualSignature(body.proofFile.trimmedVisualSignature)) {
-            return sendJson(res, 400, { success: false, message: 'Huella visual recortada del comprobante inválida.' });
-          }
-          proofTrimmedSig = body.proofFile.trimmedVisualSignature;
-          proofTrimmedAspect = typeof body.proofFile.trimmedAspectRatio === 'number' ? body.proofFile.trimmedAspectRatio : null;
-        }
-        // Extraer texto y campos del voucher antes de comparar huella visual
-        const serverProofPdfText = proofCheck.isPdf ? extractPdfText(proofBuf, false) : '';
-        const serverProofPdfLines = proofCheck.isPdf ? extractPdfText(proofBuf, true) : '';
-        const clientProofText = typeof body.proofFile.extractedText === 'string' ? body.proofFile.extractedText.trim() : '';
-        const combinedProofText = [serverProofPdfText, clientProofText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-        const combinedProofMultiline = [serverProofPdfLines, clientProofText].filter(Boolean).join('\n').trim();
-        const proofTextHash = computePdfTextHash(combinedProofText);
-        const proofFields = extractInvoiceFieldsFromText(combinedProofMultiline, cfg);
+        let combinedProofText = '';
+        let proofTextHash = null;
+        let pInsp = { isAlienDocument: false, needsManagerReview: false, ownershipStatus: 'omitted', belongsToCompany: true, alienIdentifiers: [] };
 
-        if (proofVisualSig || proofTrimmedSig) {
-          const dupVisual = findDuplicateVisual(
-            debts,
-            proofVisualSig,
-            proofAspectRatio,
-            { ...payDupOpts, contentContext: { extractedText: combinedProofText, extractedFields: proofFields } },
-            proofTrimmedSig,
-            proofTrimmedAspect
-          );
-          if (dupVisual) {
+        if (!skipProof && body.proofFile && proofCheck) {
+          const payDupOpts = { excludeDebtId: debtId, includeOwnReceipts: true };
+
+          // CAPA 2: Código QR único en comprobante de pago
+          proofQrHash = normalizeQrHash(body.proofFile.qrData);
+          if (proofQrHash) {
+            const dupQr = findDuplicateQr(debts, proofQrHash, payDupOpts);
+            if (dupQr) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Comprobante con código QR duplicado rechazado: Este QR ya fue registrado (${dupQr.type}) en la deuda '${dupQr.debtId}' (${dupQr.provider}).`
+              });
+            }
+          }
+
+          // CAPA 3: Hash SHA-256 binario real (también impide reutilizar la factura inicial de la misma deuda)
+          proofHash = proofCheck.fileHash;
+          const proofBuf = proofCheck.buffer;
+          const dupHash = findDuplicateHash(debts, proofHash, payDupOpts);
+          if (dupHash) {
             return sendJson(res, 409, {
               success: false,
-              message: `Comprobante visualmente duplicado rechazado (similitud ${dupVisual.similarity}%): Esta misma imagen o documento ya fue registrado previamente (${dupVisual.type}) en la deuda '${dupVisual.debtId}' (${dupVisual.provider}, archivo '${dupVisual.fileName}'). No se permite reutilizarlo convirtiéndolo de formato ni con capturas.`
+              message: `Comprobante de pago duplicado rechazado: Este archivo (Hash SHA-256: ${proofHash.substring(0, 16)}...) ya fue registrado previamente (${dupHash.type}) en la deuda '${dupHash.debtId}' (${dupHash.provider}). Aunque se le cambie de nombre, el contenido binario es idéntico.`
+            });
+          }
+
+          // CAPA 4: Doble huella visual perceptual (completa + auto-recortada) para Imágenes y PDFs
+          if (body.proofFile.visualSignature) {
+            if (!parseVisualSignature(body.proofFile.visualSignature)) {
+              return sendJson(res, 400, { success: false, message: 'Huella visual del comprobante inválida.' });
+            }
+            proofVisualSig = body.proofFile.visualSignature;
+            proofAspectRatio = typeof body.proofFile.aspectRatio === 'number' ? body.proofFile.aspectRatio : null;
+          }
+          if (body.proofFile.trimmedVisualSignature) {
+            if (!parseVisualSignature(body.proofFile.trimmedVisualSignature)) {
+              return sendJson(res, 400, { success: false, message: 'Huella visual recortada del comprobante inválida.' });
+            }
+            proofTrimmedSig = body.proofFile.trimmedVisualSignature;
+            proofTrimmedAspect = typeof body.proofFile.trimmedAspectRatio === 'number' ? body.proofFile.trimmedAspectRatio : null;
+          }
+          // Extraer texto y campos del voucher antes de comparar huella visual
+          const serverProofPdfText = proofCheck.isPdf ? extractPdfText(proofBuf, false) : '';
+          const serverProofPdfLines = proofCheck.isPdf ? extractPdfText(proofBuf, true) : '';
+          const clientProofText = typeof body.proofFile.extractedText === 'string' ? body.proofFile.extractedText.trim() : '';
+          combinedProofText = [serverProofPdfText, clientProofText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+          const combinedProofMultiline = [serverProofPdfLines, clientProofText].filter(Boolean).join('\n').trim();
+          proofTextHash = computePdfTextHash(combinedProofText);
+          const proofFields = extractInvoiceFieldsFromText(combinedProofMultiline, cfg);
+
+          if (proofVisualSig || proofTrimmedSig) {
+            const dupVisual = findDuplicateVisual(
+              debts,
+              proofVisualSig,
+              proofAspectRatio,
+              { ...payDupOpts, contentContext: { extractedText: combinedProofText, extractedFields: proofFields } },
+              proofTrimmedSig,
+              proofTrimmedAspect
+            );
+            if (dupVisual) {
+              return sendJson(res, 409, {
+                success: false,
+                message: `Comprobante visualmente duplicado rechazado (similitud ${dupVisual.similarity}%): Esta misma imagen o documento ya fue registrado previamente (${dupVisual.type}) en la deuda '${dupVisual.debtId}' (${dupVisual.provider}, archivo '${dupVisual.fileName}'). No se permite reutilizarlo convirtiéndolo de formato ni con capturas.`
+              });
+            }
+          }
+
+          // CAPA 5: Texto extraído (PDF backend + PDF.js/OCR cliente) -> exacto + similitud difusa >= 85%
+          if (proofTextHash || normalizeTextForMatch(combinedProofText).length >= 30) {
+            const dupText = findDuplicatePdfText(debts, proofTextHash, payDupOpts, combinedProofText);
+            if (dupText) {
+              const label = dupText.matchKind === 'text-fuzzy'
+                ? `Comprobante casi idéntico rechazado (similitud textual ${dupText.similarity}%)`
+                : 'Comprobante duplicado rechazado (mismo contenido textual)';
+              return sendJson(res, 409, {
+                success: false,
+                message: `${label}: El contenido coincide con '${dupText.fileName}' (${dupText.type}) de la deuda '${dupText.debtId}' (${dupText.provider}).`
+              });
+            }
+          }
+
+          // VALIDACIÓN DE TITULARIDAD DEL COMPROBANTE DE PAGO (+ Opción B si es poco legible)
+          pInsp = inspectDocumentBelonging(combinedProofText, debts[index].provider, debts[index].amount, cfg);
+          if (pInsp.isAlienDocument) {
+            const alienWho = pInsp.alienIdentifiers.length > 0 ? ` (${pInsp.alienIdentifiers.join(', ')})` : '';
+            return sendJson(res, 400, {
+              success: false,
+              message: `Comprobante ajeno rechazado: Se detectó que no pertenece al titular autorizado ${cfg.ownerName}${cfg.ownerDocument ? ' (' + cfg.ownerDocument + ')' : ''}${alienWho}. No se puede liquidar un pago con un comprobante de otra persona.`
             });
           }
         }
 
-        // CAPA 5: Texto extraído (PDF backend + PDF.js/OCR cliente) -> exacto + similitud difusa >= 85%
-        if (proofTextHash || normalizeTextForMatch(combinedProofText).length >= 30) {
-          const dupText = findDuplicatePdfText(debts, proofTextHash, payDupOpts, combinedProofText);
-          if (dupText) {
-            const label = dupText.matchKind === 'text-fuzzy'
-              ? `Comprobante casi idéntico rechazado (similitud textual ${dupText.similarity}%)`
-              : 'Comprobante duplicado rechazado (mismo contenido textual)';
-            return sendJson(res, 409, {
-              success: false,
-              message: `${label}: El contenido coincide con '${dupText.fileName}' (${dupText.type}) de la deuda '${dupText.debtId}' (${dupText.provider}).`
-            });
-          }
-        }
-
-        // VALIDACIÓN DE TITULARIDAD DEL COMPROBANTE DE PAGO (+ Opción B si es poco legible)
-        const pInsp = inspectDocumentBelonging(combinedProofText, debts[index].provider, debts[index].amount, cfg);
-        if (pInsp.isAlienDocument) {
-          const alienWho = pInsp.alienIdentifiers.length > 0 ? ` (${pInsp.alienIdentifiers.join(', ')})` : '';
-          return sendJson(res, 400, {
-            success: false,
-            message: `Comprobante ajeno rechazado: Se detectó que no pertenece al titular autorizado ${cfg.ownerName}${cfg.ownerDocument ? ' (' + cfg.ownerDocument + ')' : ''}${alienWho}. No se puede liquidar un pago con un comprobante de otra persona.`
-          });
-        }
-
-        const proofNeedsReview = pInsp.needsManagerReview;
+        const proofNeedsReview = skipProof ? false : pInsp.needsManagerReview;
 
         const notes = String(body.notes || '').trim();
         if (notes.length > 250) {
@@ -4103,22 +4140,12 @@ const server = http.createServer(async (req, res) => {
           debts[index].amount = roundedUa;
         }
 
-        const cleanProof = { ...body.proofFile };
-        delete cleanProof.dataUrl;
-        delete cleanProof.qrData;
-
-        debts[index].status = 'Pagado';
-        debts[index].lastRejectedPaymentNote = '';
-        debts[index].payment = {
-          paidDate: body.paidDate || `${limaDate}T12:00`,
-          paidBy: body.paidBy || 'Ana Torres (Asistente Contable)',
-          method: methodType,
-          transactionRef: transactionRef,
-          reviewStatus: proofNeedsReview ? 'pending_review' : 'approved',
-          reviewNote: proofNeedsReview
-            ? 'Comprobante con texto poco legible: pendiente de validación final de Gerencia.'
-            : '',
-          proofFile: {
+        let savedProofFile = null;
+        if (!skipProof && body.proofFile && proofCheck) {
+          const cleanProof = { ...body.proofFile };
+          delete cleanProof.dataUrl;
+          delete cleanProof.qrData;
+          savedProofFile = {
             ...cleanProof,
             url: body.proofFile.url || body.proofFile.dataUrl,
             type: body.proofFile.type || proofCheck.detectedMime,
@@ -4134,7 +4161,22 @@ const server = http.createServer(async (req, res) => {
             verifiedBelongs: pInsp.belongsToCompany,
             recipientCompany: cfg.ownerName,
             recipientRuc: cfg.ownerDocument || ''
-          },
+          };
+        }
+
+        debts[index].status = 'Pagado';
+        debts[index].lastRejectedPaymentNote = '';
+        debts[index].payment = {
+          paidDate: body.paidDate || `${limaDate}T12:00`,
+          paidBy: body.paidBy || 'Ana Torres (Asistente Contable)',
+          method: methodType,
+          transactionRef: transactionRef,
+          skippedProof: skipProof,
+          reviewStatus: proofNeedsReview ? 'pending_review' : 'approved',
+          reviewNote: proofNeedsReview
+            ? 'Comprobante con texto poco legible: pendiente de validación final de Gerencia.'
+            : (skipProof ? 'Pago rápido registrado sin comprobante adjunto.' : ''),
+          proofFile: savedProofFile,
           cashControl: cashControl,
           notes: notes
         };
@@ -4145,7 +4187,9 @@ const server = http.createServer(async (req, res) => {
           needsManagerReview: proofNeedsReview,
           message: proofNeedsReview
             ? 'Pago registrado. Como el comprobante es poco legible, quedó marcado para validación de Gerencia.'
-            : 'Pago registrado y comprobante verificado.',
+            : (skipProof
+                ? 'Pago registrado en Modo Rápido (sin comprobante adjunto).'
+                : 'Pago registrado y comprobante verificado.'),
           data: debts[index]
         });
       }
